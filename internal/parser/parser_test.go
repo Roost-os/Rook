@@ -67,3 +67,32 @@ func TestParseUnknownHandler(t *testing.T) {
 		t.Fatal("expected error for unknown handler, got nil")
 	}
 }
+
+func TestParseLoops(t *testing.T) {
+	src := `
+int n = 3
+loop(n) {
+    show: "hi"
+}
+for i in range(1, 4) {
+    show: i
+}
+while n > 0 {
+    n = n - 1
+}
+do {
+    n = n + 1
+} while n < 2
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 5 {
+		t.Fatalf("got %d statements, want 5", len(prog.Statements))
+	}
+}

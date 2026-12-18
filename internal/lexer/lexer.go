@@ -14,7 +14,19 @@ const (
 	TokenIdent
 	TokenColon
 	TokenEqual
+	TokenEqEq
+	TokenNotEq
+	TokenLt
+	TokenLtEq
+	TokenGt
+	TokenGtEq
+	TokenPlus
 	TokenMinus
+	TokenLParen
+	TokenRParen
+	TokenLBrace
+	TokenRBrace
+	TokenComma
 	TokenInt
 	TokenFloat
 	TokenString
@@ -169,12 +181,128 @@ func Lex(src string) ([]Token, error) {
 		}
 
 		if ch == '=' {
+			if i+1 < len(src) && src[i+1] == '=' {
+				tokens = append(tokens, Token{
+					Type:    TokenEqEq,
+					Literal: "==",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
 			tokens = append(tokens, Token{
 				Type:    TokenEqual,
 				Literal: "=",
 				Line:    line,
 				Col:     col,
 			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '!' && i+1 < len(src) && src[i+1] == '=' {
+			tokens = append(tokens, Token{
+				Type:    TokenNotEq,
+				Literal: "!=",
+				Line:    line,
+				Col:     col,
+			})
+			i += 2
+			col += 2
+			continue
+		}
+
+		if ch == '<' {
+			if i+1 < len(src) && src[i+1] == '=' {
+				tokens = append(tokens, Token{
+					Type:    TokenLtEq,
+					Literal: "<=",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
+			tokens = append(tokens, Token{
+				Type:    TokenLt,
+				Literal: "<",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '>' {
+			if i+1 < len(src) && src[i+1] == '=' {
+				tokens = append(tokens, Token{
+					Type:    TokenGtEq,
+					Literal: ">=",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
+			tokens = append(tokens, Token{
+				Type:    TokenGt,
+				Literal: ">",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '+' {
+			tokens = append(tokens, Token{
+				Type:    TokenPlus,
+				Literal: "+",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '(' {
+			tokens = append(tokens, Token{Type: TokenLParen, Literal: "(", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == ')' {
+			tokens = append(tokens, Token{Type: TokenRParen, Literal: ")", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '{' {
+			tokens = append(tokens, Token{Type: TokenLBrace, Literal: "{", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '}' {
+			tokens = append(tokens, Token{Type: TokenRBrace, Literal: "}", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == ',' {
+			tokens = append(tokens, Token{Type: TokenComma, Literal: ",", Line: line, Col: col})
 			i++
 			col++
 			continue

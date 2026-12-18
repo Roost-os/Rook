@@ -64,3 +64,40 @@ show: b
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestLoops(t *testing.T) {
+	src := `
+// Repeat loop with dynamic take: n and nested take inside loop
+int n = 0
+int x = 0
+take: n
+loop(n) {
+    take: x
+    show: x
+}
+
+// Python-style for loop
+for i in range(1, 4) {
+    show: i
+}
+
+// Python-style while loop
+int w = 2
+while w > 0 {
+    show: w
+    w = w - 1
+}
+
+// do-while loop (runs at least once)
+int d = 5
+do {
+    show: d
+    d = d + 1
+} while d < 5
+`
+	got := compileAndRun(t, src, "2\n100\n200\n")
+	want := "100\n200\n1\n2\n3\n2\n1\n5\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

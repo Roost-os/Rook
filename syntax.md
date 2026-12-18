@@ -186,3 +186,20 @@ loop(5) {
     a
 }
 ```
+
+## Conditionals (`if`, `else if`, `else`)
+
+Supports integer comparisons (`<`, `<=`, `>`, `>=`, `==`, `!=`) with `if`, optional `else if` chains, and optional `else`:
+
+```rook
+int a
+take: a
+
+if (a < 0) {
+    show: "negative"
+} else if (a == 0) {
+    show: "zero"
+} else {
+    show: "positive"
+}
+```

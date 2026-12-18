@@ -176,3 +176,31 @@ loop(5) {
 		t.Fatalf("unexpected set2: %#v", set2)
 	}
 }
+
+func TestParseIfElseIfElse(t *testing.T) {
+	src := `
+int a = 5
+if (a < 0) {
+    show: "neg"
+} else if (a == 5) {
+    show: "five"
+} else {
+    show: "other"
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	ifStmt := prog.Statements[1].(IfStmt)
+	if len(ifStmt.Branches) != 2 || len(ifStmt.ElseBody) != 1 {
+		t.Fatalf("unexpected ifStmt: %#v", ifStmt)
+	}
+}

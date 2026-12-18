@@ -206,3 +206,26 @@ show: x
 		t.Fatalf("got output:\n%q\nwant:\n%q", string(out), want)
 	}
 }
+
+func TestIfElseIfElse(t *testing.T) {
+	src := `
+int a
+for (int i = 0; i < 4; i++) {
+    take: a
+    if (a < 0) {
+        show: "neg"
+    } else if (a == 0) {
+        show: "zero"
+    } else if (a < 10) {
+        show: "small"
+    } else {
+        show: "big"
+    }
+}
+`
+	got := compileAndRun(t, src, "-3\n0\n7\n25\n")
+	want := "neg\nzero\nsmall\nbig\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

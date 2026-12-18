@@ -1,0 +1,169 @@
+package lexer
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+)
+
+// TokenType identifies the kind of lexical token.
+type TokenType int
+
+const (
+	TokenEOF TokenType = iota
+	TokenIdent
+	TokenColon
+	TokenString
+	TokenNewline
+)
+
+// Token represents a single lexical unit with source position.
+type Token struct {
+	Type    TokenType
+	Literal string
+	Line    int
+	Col     int
+}
+
+// Lex converts Rook source text into a slice of tokens.
+func Lex(src string) ([]Token, error) {
+	var tokens []Token
+	line := 1
+	col := 1
+	i := 0
+
+	for i < len(src) {
+		ch := src[i]
+
+		// Skip spaces and carriage returns/tabs.
+		if ch == ' ' || ch == '\t' || ch == '\r' {
+			i++
+			col++
+			continue
+		}
+
+		// Skip single-line comments starting with '#'.
+		if ch == '#' {
+			for i < len(src) && src[i] != '\n' {
+				i++
+				col++
+			}
+			continue
+		}
+
+		if ch == '\n' {
+			tokens = append(tokens, Token{
+				Type:    TokenNewline,
+				Literal: "\n",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			line++
+			col = 1
+			continue
+		}
+
+		if ch == ':' {
+			tokens = append(tokens, Token{
+				Type:    TokenColon,
+				Literal: ":",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '"' {
+			startCol := col
+			startLine := line
+			i++
+			col++
+			var sb strings.Builder
+			closed := false
+			for i < len(src) {
+				c := src[i]
+				if c == '"' {
+					i++
+					col++
+					closed = true
+					break
+				}
+				if c == '\n' {
+					return nil, fmt.Errorf("line %d:%d: unterminated string literal", startLine, startCol)
+				}
+				if c == '\\' {
+					i++
+					col++
+					if i >= len(src) {
+						return nil, fmt.Errorf("line %d:%d: unterminated escape sequence", startLine, startCol)
+					}
+					esc := src[i]
+					switch esc {
+					case 'n':
+						sb.WriteByte('\n')
+					case 't':
+						sb.WriteByte('\t')
+					case '\\':
+						sb.WriteByte('\\')
+					case '"':
+						sb.WriteByte('"')
+					default:
+						return nil, fmt.Errorf("line %d:%d: unknown escape sequence '\\%c'", line, col, esc)
+					}
+					i++
+					col++
+					continue
+				}
+				sb.WriteByte(c)
+				i++
+				col++
+			}
+			if !closed {
+				return nil, fmt.Errorf("line %d:%d: unterminated string literal", startLine, startCol)
+			}
+			tokens = append(tokens, Token{
+				Type:    TokenString,
+				Literal: sb.String(),
+				Line:    startLine,
+				Col:     startCol,
+			})
+			continue
+		}
+
+		if isIdentStart(rune(ch)) {
+			start := i
+			startCol := col
+			for i < len(src) && isIdentPart(rune(src[i])) {
+				i++
+				col++
+			}
+			tokens = append(tokens, Token{
+				Type:    TokenIdent,
+				Literal: src[start:i],
+				Line:    line,
+				Col:     startCol,
+			})
+			continue
+		}
+
+		return nil, fmt.Errorf("line %d:%d: unexpected character %q", line, col, ch)
+	}
+
+	tokens = append(tokens, Token{
+		Type: TokenEOF,
+		Line: line,
+		Col:  col,
+	})
+	return tokens, nil
+}
+
+func isIdentStart(r rune) bool {
+	return unicode.IsLetter(r) || r == '_'
+}
+
+func isIdentPart(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_'
+}

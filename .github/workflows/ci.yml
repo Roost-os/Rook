@@ -26,7 +26,7 @@ jobs:
     steps:
       - name: Checkout
         run: |
-          git init
+          git init --object-format=sha256
           git remote add origin "${{ github.server_url }}/${{ github.repository }}.git"
           git fetch --depth=1 origin "${{ github.ref }}"
           git checkout FETCH_HEAD

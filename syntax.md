@@ -207,3 +207,16 @@ if (a < 0) {
     show: "positive"
 }
 ```
+
+## Running CLI Commands (`run:`)
+
+`run:` executes a shell command via `/bin/sh -c` using direct Linux syscalls (`fork`, `execve`, `wait4`) and waits for it to finish:
+
+```rook
+run: "uname -a"
+run: "ls -la"
+
+loop(3) {
+    run: "echo running"
+}
+```

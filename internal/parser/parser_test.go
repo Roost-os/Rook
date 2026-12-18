@@ -204,3 +204,21 @@ if (a < 0) {
 		t.Fatalf("unexpected ifStmt: %#v", ifStmt)
 	}
 }
+
+func TestParseRun(t *testing.T) {
+	tokens, err := lexer.Lex("run: \"echo hello\"\n")
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 1 {
+		t.Fatalf("got %d statements, want 1", len(prog.Statements))
+	}
+	r, ok := prog.Statements[0].(RunStmt)
+	if !ok || r.Cmd != "echo hello" {
+		t.Fatalf("unexpected stmt: %#v", prog.Statements[0])
+	}
+}

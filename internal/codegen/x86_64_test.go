@@ -229,3 +229,17 @@ for (int i = 0; i < 4; i++) {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestRunCommand(t *testing.T) {
+	src := `
+loop(2) {
+    run: "echo hi-from-sh"
+}
+run: "printf 'done\n'"
+`
+	got := compileAndRun(t, src, "")
+	want := "hi-from-sh\nhi-from-sh\ndone\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

@@ -44,6 +44,7 @@ type Instr struct {
 	Op       OpKind
 	Text     string
 	Slot     int
+	CmdBuf   int
 	IntVal   int64
 	FloatVal float64
 	Left     Operand
@@ -61,8 +62,9 @@ type varSym struct {
 
 // Module holds the lowered IR instructions and variable slot count.
 type Module struct {
-	Instrs   []Instr
-	NumSlots int
+	Instrs     []Instr
+	NumSlots   int
+	NumCmdBufs int
 }
 
 type includedFile struct {
@@ -72,14 +74,23 @@ type includedFile struct {
 	prog *parser.Program
 }
 
+type boundFunc struct {
+	body   []parser.Stmt
+	cmdBuf int
+}
+
 type lowerer struct {
-	mod      *Module
-	vars     map[string]varSym
-	lets     map[string][]includedFile
-	aliases  map[string][]includedFile
-	baseDir  string
-	labelSeq *int
-	visiting map[string]bool
+	mod           *Module
+	vars          map[string]varSym
+	lets          map[string][]includedFile
+	aliases       map[string][]includedFile
+	funcs         map[string][]parser.Stmt
+	funcAliases   map[string]boundFunc
+	activeCmdBuf  int
+	baseDir       string
+	labelSeq      *int
+	visiting      map[string]bool
+	visitingFuncs map[string]bool
 }
 
 func (l *lowerer) newLabel(prefix string) string {
@@ -91,6 +102,22 @@ func (l *lowerer) allocTempSlot() int {
 	s := l.mod.NumSlots
 	l.mod.NumSlots++
 	return s
+}
+
+func (l *lowerer) allocCmdBuf() int {
+	if l.mod.NumCmdBufs == 0 {
+		// Reserve slot 0 for default `take: 'run()'` / `run()`.
+		l.mod.NumCmdBufs = 1
+	}
+	b := l.mod.NumCmdBufs
+	l.mod.NumCmdBufs++
+	return b
+}
+
+func (l *lowerer) ensureCmdBuf(idx int) {
+	if idx+1 > l.mod.NumCmdBufs {
+		l.mod.NumCmdBufs = idx + 1
+	}
 }
 
 func (l *lowerer) resolveIntOp(op parser.IntOperand, line, col int) (Operand, error) {
@@ -202,13 +229,17 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			})
 
 		case parser.RunDynamicStmt:
+			l.ensureCmdBuf(l.activeCmdBuf)
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
-				Op: OpRunDynamic,
+				Op:     OpRunDynamic,
+				CmdBuf: l.activeCmdBuf,
 			})
 
 		case parser.TakeRunStmt:
+			l.ensureCmdBuf(l.activeCmdBuf)
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
-				Op: OpTakeRun,
+				Op:     OpTakeRun,
+				CmdBuf: l.activeCmdBuf,
 			})
 
 		case parser.TakeStmt:
@@ -485,16 +516,62 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			}
 			l.aliases[s.VarName] = matched
 
-		case parser.CallStmt:
-			files, ok := l.aliases[s.Name]
-			if !ok {
-				return fmt.Errorf("line %d:%d: unknown statement or binding %q", s.Line, s.Col, s.Name)
+		case parser.FuncStmt:
+			if _, exists := l.funcs[s.Name]; exists {
+				return fmt.Errorf("line %d:%d: function %q already declared", s.Line, s.Col, s.Name)
 			}
-			for _, f := range files {
-				if err := l.runIncluded(f); err != nil {
+			l.funcs[s.Name] = s.Body
+
+		case parser.TakeCallStmt:
+			body, ok := l.funcs[s.FuncName]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undefined function %q", s.Line, s.Col, s.FuncName)
+			}
+			if s.Alias == "" {
+				if err := l.callFunc(s.FuncName, body, 0, s.Line, s.Col); err != nil {
+					return err
+				}
+				continue
+			}
+			var takeStmts []parser.Stmt
+			var actionStmts []parser.Stmt
+			for _, st := range body {
+				if _, isTake := st.(parser.TakeRunStmt); isTake {
+					takeStmts = append(takeStmts, st)
+				} else {
+					actionStmts = append(actionStmts, st)
+				}
+			}
+			bufIdx := l.allocCmdBuf()
+			if len(takeStmts) > 0 {
+				if err := l.callFunc(s.FuncName, takeStmts, bufIdx, s.Line, s.Col); err != nil {
 					return err
 				}
 			}
+			l.funcAliases[s.Alias] = boundFunc{body: actionStmts, cmdBuf: bufIdx}
+
+		case parser.CallStmt:
+			if files, ok := l.aliases[s.Name]; ok {
+				for _, f := range files {
+					if err := l.runIncluded(f); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			if bound, ok := l.funcAliases[s.Name]; ok {
+				if err := l.callFunc(s.Name, bound.body, bound.cmdBuf, s.Line, s.Col); err != nil {
+					return err
+				}
+				continue
+			}
+			if body, ok := l.funcs[s.Name]; ok {
+				if err := l.callFunc(s.Name, body, 0, s.Line, s.Col); err != nil {
+					return err
+				}
+				continue
+			}
+			return fmt.Errorf("line %d:%d: unknown statement or binding %q", s.Line, s.Col, s.Name)
 
 		default:
 			return fmt.Errorf("unsupported AST statement %T", stmt)
@@ -583,19 +660,46 @@ func (l *lowerer) loadIncludes(includes []parser.IncludeStmt) ([]includedFile, e
 	return out, nil
 }
 
+func (l *lowerer) callFunc(name string, body []parser.Stmt, cmdBuf int, line, col int) error {
+	if l.visitingFuncs[name] {
+		return fmt.Errorf("line %d:%d: recursive call to function %q is not supported", line, col, name)
+	}
+	l.visitingFuncs[name] = true
+	defer delete(l.visitingFuncs, name)
+
+	child := &lowerer{
+		mod:           l.mod,
+		vars:          make(map[string]varSym),
+		lets:          l.lets,
+		aliases:       l.aliases,
+		funcs:         l.funcs,
+		funcAliases:   l.funcAliases,
+		activeCmdBuf:  cmdBuf,
+		baseDir:       l.baseDir,
+		labelSeq:      l.labelSeq,
+		visiting:      l.visiting,
+		visitingFuncs: l.visitingFuncs,
+	}
+	return child.lowerStmts(body)
+}
+
 func (l *lowerer) runIncluded(f includedFile) error {
 	l.visiting[f.abs] = true
 	defer delete(l.visiting, f.abs)
 
 	// Included files run with their own isolated variable scope.
 	child := &lowerer{
-		mod:      l.mod,
-		vars:     make(map[string]varSym),
-		lets:     make(map[string][]includedFile),
-		aliases:  make(map[string][]includedFile),
-		baseDir:  f.dir,
-		labelSeq: l.labelSeq,
-		visiting: l.visiting,
+		mod:           l.mod,
+		vars:          make(map[string]varSym),
+		lets:          make(map[string][]includedFile),
+		aliases:       make(map[string][]includedFile),
+		funcs:         make(map[string][]parser.Stmt),
+		funcAliases:   make(map[string]boundFunc),
+		activeCmdBuf:  l.activeCmdBuf,
+		baseDir:       f.dir,
+		labelSeq:      l.labelSeq,
+		visiting:      l.visiting,
+		visitingFuncs: make(map[string]bool),
 	}
 	return child.lowerStmts(f.prog.Statements)
 }
@@ -610,13 +714,17 @@ func Lower(prog *parser.Program) (*Module, error) {
 func LowerWithDir(prog *parser.Program, baseDir string) (*Module, error) {
 	seq := 0
 	l := &lowerer{
-		mod:      &Module{},
-		vars:     make(map[string]varSym),
-		lets:     make(map[string][]includedFile),
-		aliases:  make(map[string][]includedFile),
-		baseDir:  baseDir,
-		labelSeq: &seq,
-		visiting: make(map[string]bool),
+		mod:           &Module{},
+		vars:          make(map[string]varSym),
+		lets:          make(map[string][]includedFile),
+		aliases:       make(map[string][]includedFile),
+		funcs:         make(map[string][]parser.Stmt),
+		funcAliases:   make(map[string]boundFunc),
+		activeCmdBuf:  0,
+		baseDir:       baseDir,
+		labelSeq:      &seq,
+		visiting:      make(map[string]bool),
+		visitingFuncs: make(map[string]bool),
 	}
 	if err := l.lowerStmts(prog.Statements); err != nil {
 		return nil, err

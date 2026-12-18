@@ -254,3 +254,38 @@ run()
 		t.Fatalf("stmt[3] = %#v, want RunDynamicStmt", prog.Statements[3])
 	}
 }
+
+func TestParseFuncAndTakeCall(t *testing.T) {
+	src := `
+func cli { take: 'run()' run() }
+cli()
+take: cli()
+take : a.cli()
+loop(2) {
+    a
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 5 {
+		t.Fatalf("got %d statements, want 5", len(prog.Statements))
+	}
+	fn := prog.Statements[0].(FuncStmt)
+	if fn.Name != "cli" || len(fn.Body) != 2 {
+		t.Fatalf("unexpected func: %#v", fn)
+	}
+	tc1 := prog.Statements[2].(TakeCallStmt)
+	if tc1.Alias != "" || tc1.FuncName != "cli" {
+		t.Fatalf("unexpected take: cli(): %#v", tc1)
+	}
+	tc2 := prog.Statements[3].(TakeCallStmt)
+	if tc2.Alias != "a" || tc2.FuncName != "cli" {
+		t.Fatalf("unexpected take: a.cli(): %#v", tc2)
+	}
+}

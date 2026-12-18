@@ -42,11 +42,42 @@ func Lex(src string) ([]Token, error) {
 			continue
 		}
 
-		// Skip single-line comments starting with '#'.
-		if ch == '#' {
+		// Skip single-line comments starting with '//'.
+		if ch == '/' && i+1 < len(src) && src[i+1] == '/' {
+			i += 2
+			col += 2
 			for i < len(src) && src[i] != '\n' {
 				i++
 				col++
+			}
+			continue
+		}
+
+		// Skip multi-line comments delimited by '/*' and '*/'.
+		if ch == '/' && i+1 < len(src) && src[i+1] == '*' {
+			startLine := line
+			startCol := col
+			i += 2
+			col += 2
+			closed := false
+			for i < len(src) {
+				if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
+					i += 2
+					col += 2
+					closed = true
+					break
+				}
+				if src[i] == '\n' {
+					i++
+					line++
+					col = 1
+					continue
+				}
+				i++
+				col++
+			}
+			if !closed {
+				return nil, fmt.Errorf("line %d:%d: unterminated block comment", startLine, startCol)
 			}
 			continue
 		}

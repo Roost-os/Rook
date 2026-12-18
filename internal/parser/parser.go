@@ -98,6 +98,18 @@ type LoopStmt struct {
 
 func (LoopStmt) stmtNode() {}
 
+// ForStmt represents C++-style `for (init; cond; step) { ... }`.
+type ForStmt struct {
+	Init Stmt
+	Cond CondExpr
+	Step Stmt
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+func (ForStmt) stmtNode() {}
+
 // ForRangeStmt represents `for i in range(end) { ... }` or `for i in range(start, end) { ... }`.
 type ForRangeStmt struct {
 	VarName string
@@ -324,54 +336,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 		return TakeStmt{VarName: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 
 	case "int", "float":
-		varType := TypeInt
-		if tok.Literal == "float" {
-			varType = TypeFloat
-		}
-		nameTok := p.next()
-		if nameTok.Type != lexer.TokenIdent {
-			return nil, fmt.Errorf("line %d:%d: expected variable name after %q", tok.Line, tok.Col, tok.Literal)
-		}
-		eqTok := p.next()
-		if eqTok.Type != lexer.TokenEqual {
-			return nil, fmt.Errorf("line %d:%d: expected '=' after %q", nameTok.Line, nameTok.Col, nameTok.Literal)
-		}
-		neg := false
-		if p.peek().Type == lexer.TokenMinus {
-			neg = true
-			p.next()
-		}
-		valTok := p.next()
-		stmt := DeclStmt{
-			Type: varType,
-			Name: nameTok.Literal,
-			Line: tok.Line,
-			Col:  tok.Col,
-		}
-		if varType == TypeInt {
-			if valTok.Type != lexer.TokenInt {
-				return nil, fmt.Errorf("line %d:%d: expected integer literal for 'int %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
-			}
-			v, err := strconv.ParseInt(valTok.Literal, 10, 64)
-			if err != nil {
-				return nil, fmt.Errorf("line %d:%d: invalid integer %q: %v", valTok.Line, valTok.Col, valTok.Literal, err)
-			}
-			if neg {
-				v = -v
-			}
-			stmt.IntVal = v
-		} else {
-			if valTok.Type != lexer.TokenFloat && valTok.Type != lexer.TokenInt {
-				return nil, fmt.Errorf("line %d:%d: expected float literal for 'float %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
-			}
-			v, err := strconv.ParseFloat(valTok.Literal, 64)
-			if err != nil {
-				return nil, fmt.Errorf("line %d:%d: invalid float %q: %v", valTok.Line, valTok.Col, valTok.Literal, err)
-			}
-			if neg {
-				v = -v
-			}
-			stmt.FloatVal = v
+		stmt, err := p.parseDecl(tok)
+		if err != nil {
+			return nil, err
 		}
 		if err := p.expectEndOfStmt(); err != nil {
 			return nil, err
@@ -398,6 +365,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 		return LoopStmt{Count: count, Body: body, Line: tok.Line, Col: tok.Col}, nil
 
 	case "for":
+		if p.peek().Type == lexer.TokenLParen {
+			return p.parseCppFor(tok)
+		}
 		varTok := p.next()
 		if varTok.Type != lexer.TokenIdent {
 			return nil, fmt.Errorf("line %d:%d: expected loop variable after 'for'", tok.Line, tok.Col)
@@ -471,24 +441,188 @@ func (p *parser) parseStmt() (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
+		if p.peek().Type == lexer.TokenSemicolon {
+			p.next()
+		}
 		if err := p.expectEndOfStmt(); err != nil {
 			return nil, err
 		}
 		return DoWhileStmt{Body: body, Cond: cond, Line: tok.Line, Col: tok.Col}, nil
 
 	default:
-		// Check for variable assignment: `a = a + 1`
-		if p.peek().Type == lexer.TokenEqual {
-			p.next()
-			expr, err := p.parseIntExpr()
+		if stmt, ok, err := p.parseAssignOrInc(tok); ok || err != nil {
 			if err != nil {
 				return nil, err
 			}
 			if err := p.expectEndOfStmt(); err != nil {
 				return nil, err
 			}
-			return AssignStmt{Name: tok.Literal, Expr: expr, Line: tok.Line, Col: tok.Col}, nil
+			return stmt, nil
 		}
 		return nil, fmt.Errorf("line %d:%d: unknown handler or keyword %q", tok.Line, tok.Col, tok.Literal)
 	}
+}
+
+func (p *parser) parseDecl(tok lexer.Token) (DeclStmt, error) {
+	varType := TypeInt
+	if tok.Literal == "float" {
+		varType = TypeFloat
+	}
+	nameTok := p.next()
+	if nameTok.Type != lexer.TokenIdent {
+		return DeclStmt{}, fmt.Errorf("line %d:%d: expected variable name after %q", tok.Line, tok.Col, tok.Literal)
+	}
+	stmt := DeclStmt{
+		Type: varType,
+		Name: nameTok.Literal,
+		Line: tok.Line,
+		Col:  tok.Col,
+	}
+	if p.peek().Type != lexer.TokenEqual {
+		return stmt, nil
+	}
+	p.next()
+
+	neg := false
+	if p.peek().Type == lexer.TokenMinus {
+		neg = true
+		p.next()
+	}
+	valTok := p.next()
+	if varType == TypeInt {
+		if valTok.Type != lexer.TokenInt {
+			return DeclStmt{}, fmt.Errorf("line %d:%d: expected integer literal for 'int %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
+		}
+		v, err := strconv.ParseInt(valTok.Literal, 10, 64)
+		if err != nil {
+			return DeclStmt{}, fmt.Errorf("line %d:%d: invalid integer %q: %v", valTok.Line, valTok.Col, valTok.Literal, err)
+		}
+		if neg {
+			v = -v
+		}
+		stmt.IntVal = v
+	} else {
+		if valTok.Type != lexer.TokenFloat && valTok.Type != lexer.TokenInt {
+			return DeclStmt{}, fmt.Errorf("line %d:%d: expected float literal for 'float %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
+		}
+		v, err := strconv.ParseFloat(valTok.Literal, 64)
+		if err != nil {
+			return DeclStmt{}, fmt.Errorf("line %d:%d: invalid float %q: %v", valTok.Line, valTok.Col, valTok.Literal, err)
+		}
+		if neg {
+			v = -v
+		}
+		stmt.FloatVal = v
+	}
+	return stmt, nil
+}
+
+func (p *parser) parseAssignOrInc(tok lexer.Token) (Stmt, bool, error) {
+	switch p.peek().Type {
+	case lexer.TokenEqual:
+		p.next()
+		expr, err := p.parseIntExpr()
+		if err != nil {
+			return nil, true, err
+		}
+		return AssignStmt{Name: tok.Literal, Expr: expr, Line: tok.Line, Col: tok.Col}, true, nil
+	case lexer.TokenPlusPlus:
+		p.next()
+		return AssignStmt{
+			Name: tok.Literal,
+			Expr: IntExpr{
+				Left:  IntOperand{IsVar: true, VarName: tok.Literal},
+				Op:    "+",
+				Right: IntOperand{IsVar: false, Imm: 1},
+			},
+			Line: tok.Line,
+			Col:  tok.Col,
+		}, true, nil
+	case lexer.TokenMinusMinus:
+		p.next()
+		return AssignStmt{
+			Name: tok.Literal,
+			Expr: IntExpr{
+				Left:  IntOperand{IsVar: true, VarName: tok.Literal},
+				Op:    "-",
+				Right: IntOperand{IsVar: false, Imm: 1},
+			},
+			Line: tok.Line,
+			Col:  tok.Col,
+		}, true, nil
+	default:
+		return nil, false, nil
+	}
+}
+
+func (p *parser) parseCppFor(forTok lexer.Token) (Stmt, error) {
+	p.next() // consume '('
+
+	var initStmt Stmt
+	if p.peek().Type != lexer.TokenSemicolon {
+		t := p.next()
+		if t.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected init statement in for(...)", t.Line, t.Col)
+		}
+		if t.Literal == "int" || t.Literal == "float" {
+			decl, err := p.parseDecl(t)
+			if err != nil {
+				return nil, err
+			}
+			initStmt = decl
+		} else if s, ok, err := p.parseAssignOrInc(t); ok || err != nil {
+			if err != nil {
+				return nil, err
+			}
+			initStmt = s
+		} else {
+			return nil, fmt.Errorf("line %d:%d: invalid init statement in for(...)", t.Line, t.Col)
+		}
+	}
+	semi1 := p.next()
+	if semi1.Type != lexer.TokenSemicolon {
+		return nil, fmt.Errorf("line %d:%d: expected ';' after for init, got %q", semi1.Line, semi1.Col, semi1.Literal)
+	}
+
+	cond, err := p.parseCondExpr()
+	if err != nil {
+		return nil, err
+	}
+	semi2 := p.next()
+	if semi2.Type != lexer.TokenSemicolon {
+		return nil, fmt.Errorf("line %d:%d: expected ';' after for condition, got %q", semi2.Line, semi2.Col, semi2.Literal)
+	}
+
+	var stepStmt Stmt
+	if p.peek().Type != lexer.TokenRParen {
+		t := p.next()
+		if t.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected step statement in for(...)", t.Line, t.Col)
+		}
+		s, ok, err := p.parseAssignOrInc(t)
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			return nil, fmt.Errorf("line %d:%d: invalid step statement in for(...)", t.Line, t.Col)
+		}
+		stepStmt = s
+	}
+	rp := p.next()
+	if rp.Type != lexer.TokenRParen {
+		return nil, fmt.Errorf("line %d:%d: expected ')' after for header, got %q", rp.Line, rp.Col, rp.Literal)
+	}
+
+	body, err := p.parseBraceBlock()
+	if err != nil {
+		return nil, err
+	}
+	return ForStmt{
+		Init: initStmt,
+		Cond: cond,
+		Step: stepStmt,
+		Body: body,
+		Line: forTok.Line,
+		Col:  forTok.Col,
+	}, nil
 }

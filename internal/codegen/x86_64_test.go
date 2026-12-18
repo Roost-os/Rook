@@ -101,3 +101,41 @@ do {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestDeclWithoutInitAndCppLoops(t *testing.T) {
+	src := `
+int a
+float b
+show: a
+show: b
+take: a
+take: b
+show: a
+show: b
+
+for (int i = 0; i < 3; i++) {
+    show: i
+}
+
+for (int i = 2; i > 0; i--) {
+    show: i
+}
+
+int w = 2
+while (w > 0) {
+    show: w
+    w--
+}
+
+int d = 5
+do {
+    show: d
+    d++
+} while (d < 5);
+`
+	got := compileAndRun(t, src, "7\n2.5\n")
+	want := "0\n0.0\n7\n2.5\n0\n1\n2\n2\n1\n2\n1\n5\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

@@ -226,6 +226,55 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Instr{Op: OpLabel, Label: endLbl},
 			)
 
+		case parser.ForStmt:
+			savedVars := make(map[string]varSym, len(l.vars))
+			for k, v := range l.vars {
+				savedVars[k] = v
+			}
+			if s.Init != nil {
+				if decl, ok := s.Init.(parser.DeclStmt); ok {
+					// Allow for-loop init to declare a loop-scoped variable even if
+					// an earlier for-loop used the same name.
+					delete(l.vars, decl.Name)
+				}
+				if err := l.lowerStmts([]parser.Stmt{s.Init}); err != nil {
+					return err
+				}
+			}
+			left, err := l.resolveIntOp(s.Cond.Left, s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			right, err := l.resolveIntOp(s.Cond.Right, s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			startLbl := l.newLabel("cfor_start")
+			endLbl := l.newLabel("cfor_end")
+			l.mod.Instrs = append(l.mod.Instrs,
+				Instr{Op: OpLabel, Label: startLbl},
+				Instr{
+					Op:    OpJumpIf,
+					Left:  left,
+					Cond:  negateCond(s.Cond.Op),
+					Right: right,
+					Label: endLbl,
+				},
+			)
+			if err := l.lowerStmts(s.Body); err != nil {
+				return err
+			}
+			if s.Step != nil {
+				if err := l.lowerStmts([]parser.Stmt{s.Step}); err != nil {
+					return err
+				}
+			}
+			l.mod.Instrs = append(l.mod.Instrs,
+				Instr{Op: OpJump, Label: startLbl},
+				Instr{Op: OpLabel, Label: endLbl},
+			)
+			l.vars = savedVars
+
 		case parser.ForRangeStmt:
 			startOp, err := l.resolveIntOp(s.Start, s.Line, s.Col)
 			if err != nil {

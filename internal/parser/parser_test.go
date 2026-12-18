@@ -68,6 +68,42 @@ func TestParseUnknownHandler(t *testing.T) {
 	}
 }
 
+func TestParseDeclWithoutInitAndCppFor(t *testing.T) {
+	src := `
+int a
+float b
+take: a
+for (int i = 0; i < 3; i++) {
+    show: i
+}
+while (a > 0) {
+    a--
+}
+do {
+    a++
+} while (a < 2);
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 6 {
+		t.Fatalf("got %d statements, want 6", len(prog.Statements))
+	}
+	d0 := prog.Statements[0].(DeclStmt)
+	if d0.Type != TypeInt || d0.Name != "a" || d0.IntVal != 0 {
+		t.Errorf("unexpected decl[0]: %#v", d0)
+	}
+	d1 := prog.Statements[1].(DeclStmt)
+	if d1.Type != TypeFloat || d1.Name != "b" || d1.FloatVal != 0 {
+		t.Errorf("unexpected decl[1]: %#v", d1)
+	}
+}
+
 func TestParseLoops(t *testing.T) {
 	src := `
 int n = 3

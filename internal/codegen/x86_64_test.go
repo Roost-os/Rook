@@ -168,7 +168,7 @@ let(mods) {
 }
 set { a = let.hello }
 set { b = let.mods|a.rk }
-set { all = let.mods }
+set { all = let.mods|* }
 
 loop(2) {
     a

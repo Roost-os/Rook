@@ -33,6 +33,7 @@ const (
 	TokenDot
 	TokenPipe
 	TokenSlash
+	TokenStar
 	TokenInt
 	TokenFloat
 	TokenString
@@ -348,6 +349,13 @@ func Lex(src string) ([]Token, error) {
 
 		if ch == '/' {
 			tokens = append(tokens, Token{Type: TokenSlash, Literal: "/", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '*' {
+			tokens = append(tokens, Token{Type: TokenStar, Literal: "*", Line: line, Col: col})
 			i++
 			col++
 			continue

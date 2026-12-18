@@ -414,7 +414,7 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if !ok {
 				return fmt.Errorf("line %d:%d: undefined let binding %q", s.Line, s.Col, s.LetName)
 			}
-			if s.FileName == "" {
+			if s.FileName == "" || s.FileName == "*" {
 				l.aliases[s.VarName] = files
 				continue
 			}

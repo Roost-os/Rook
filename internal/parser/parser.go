@@ -143,6 +143,22 @@ type DoWhileStmt struct {
 
 func (DoWhileStmt) stmtNode() {}
 
+// IfBranch represents an `if (cond) { ... }` or `else if (cond) { ... }` branch.
+type IfBranch struct {
+	Cond CondExpr
+	Body []Stmt
+}
+
+// IfStmt represents `if (cond) { ... } [else if (cond) { ... }] [else { ... }]`.
+type IfStmt struct {
+	Branches []IfBranch
+	ElseBody []Stmt
+	Line     int
+	Col      int
+}
+
+func (IfStmt) stmtNode() {}
+
 // IncludeStmt represents `include { path=... }`.
 type IncludeStmt struct {
 	Paths []string
@@ -467,6 +483,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return WhileStmt{Cond: cond, Body: body, Line: tok.Line, Col: tok.Col}, nil
 
+	case "if":
+		return p.parseIf(tok)
+
 	case "do":
 		body, err := p.parseBraceBlock()
 		if err != nil {
@@ -679,6 +698,57 @@ func (p *parser) parseSet(tok lexer.Token) (SetStmt, error) {
 		FileName: fileName,
 		Line:     tok.Line,
 		Col:      tok.Col,
+	}, nil
+}
+
+func (p *parser) parseIf(ifTok lexer.Token) (IfStmt, error) {
+	cond, err := p.parseCondExpr()
+	if err != nil {
+		return IfStmt{}, err
+	}
+	body, err := p.parseBraceBlock()
+	if err != nil {
+		return IfStmt{}, err
+	}
+	branches := []IfBranch{{Cond: cond, Body: body}}
+	var elseBody []Stmt
+
+	for {
+		// Look ahead past newlines to see if `else` follows.
+		savedPos := p.pos
+		p.skipNewlines()
+		if p.peek().Type != lexer.TokenIdent || p.peek().Literal != "else" {
+			p.pos = savedPos
+			break
+		}
+		p.next() // consume 'else'
+		p.skipNewlines()
+		if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "if" {
+			p.next() // consume 'if'
+			c, err := p.parseCondExpr()
+			if err != nil {
+				return IfStmt{}, err
+			}
+			b, err := p.parseBraceBlock()
+			if err != nil {
+				return IfStmt{}, err
+			}
+			branches = append(branches, IfBranch{Cond: c, Body: b})
+			continue
+		}
+		eb, err := p.parseBraceBlock()
+		if err != nil {
+			return IfStmt{}, err
+		}
+		elseBody = eb
+		break
+	}
+
+	return IfStmt{
+		Branches: branches,
+		ElseBody: elseBody,
+		Line:     ifTok.Line,
+		Col:      ifTok.Col,
 	}, nil
 }
 

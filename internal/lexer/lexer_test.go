@@ -3,7 +3,7 @@ package lexer
 import "testing"
 
 func TestLexShow(t *testing.T) {
-	src := "# comment\nshow: \"helloworld\"\n"
+	src := "// single line comment\n/* multi\nline comment */\nshow: \"helloworld\"\n"
 	tokens, err := Lex(src)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -13,6 +13,7 @@ func TestLexShow(t *testing.T) {
 		typ TokenType
 		lit string
 	}{
+		{TokenNewline, "\n"},
 		{TokenNewline, "\n"},
 		{TokenIdent, "show"},
 		{TokenColon, ":"},
@@ -29,6 +30,20 @@ func TestLexShow(t *testing.T) {
 		if tokens[i].Type != w.typ || tokens[i].Literal != w.lit {
 			t.Errorf("token[%d] = (%v, %q), want (%v, %q)", i, tokens[i].Type, tokens[i].Literal, w.typ, w.lit)
 		}
+	}
+}
+
+func TestLexUnterminatedBlockComment(t *testing.T) {
+	_, err := Lex("/* unclosed")
+	if err == nil {
+		t.Fatal("expected error for unterminated block comment, got nil")
+	}
+}
+
+func TestLexHashIsRejected(t *testing.T) {
+	_, err := Lex("# old comment\n")
+	if err == nil {
+		t.Fatal("expected error for '#' character, got nil")
 	}
 }
 

@@ -105,6 +105,37 @@ func (a *asm) movRaxFromBss(bssOff int) {
 	})
 }
 
+func (a *asm) movRcxFromBss(bssOff int) {
+	// mov rcx, [rip + disp32] -> 48 8b 0d <disp32>
+	a.emit(0x48, 0x8b, 0x0d)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) loadRax(op ir.Operand) {
+	if op.IsVar {
+		a.movRaxFromBss(op.Slot * 8)
+		return
+	}
+	a.emit(0x48, 0xb8)
+	a.emitU64(uint64(op.Imm))
+}
+
+func (a *asm) loadRcx(op ir.Operand) {
+	if op.IsVar {
+		a.movRcxFromBss(op.Slot * 8)
+		return
+	}
+	a.emit(0x48, 0xb9)
+	a.emitU64(uint64(op.Imm))
+}
+
 func (a *asm) movBssFromRax(bssOff int) {
 	// mov [rip + disp32], rax -> 48 89 05 <disp32>
 	a.emit(0x48, 0x89, 0x05)
@@ -257,6 +288,47 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			roOff := a.addRodataU64(math.Float64bits(instr.FloatVal))
 			a.movsdXmm0FromRodata(roOff)
 			a.movsdBssFromXmm0(instr.Slot * 8)
+
+		case ir.OpAssignInt:
+			a.loadRax(instr.Left)
+			switch instr.BinOp {
+			case "+":
+				a.loadRcx(instr.Right)
+				a.emit(0x48, 0x01, 0xc8) // add rax, rcx
+			case "-":
+				a.loadRcx(instr.Right)
+				a.emit(0x48, 0x29, 0xc8) // sub rax, rcx
+			}
+			a.movBssFromRax(instr.Slot * 8)
+
+		case ir.OpLabel:
+			a.label(instr.Label)
+
+		case ir.OpJump:
+			a.jmp(instr.Label)
+
+		case ir.OpJumpIf:
+			a.loadRax(instr.Left)
+			a.loadRcx(instr.Right)
+			a.emit(0x48, 0x39, 0xc8) // cmp rax, rcx
+			var cc byte
+			switch instr.Cond {
+			case "==":
+				cc = 0x84
+			case "!=":
+				cc = 0x85
+			case "<":
+				cc = 0x8c
+			case ">=":
+				cc = 0x8d
+			case "<=":
+				cc = 0x8e
+			case ">":
+				cc = 0x8f
+			default:
+				return nil, 0, fmt.Errorf("unsupported condition %q", instr.Cond)
+			}
+			a.jcc(cc, instr.Label)
 
 		case ir.OpPrintInt:
 			a.movRaxFromBss(instr.Slot * 8)

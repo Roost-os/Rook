@@ -135,3 +135,55 @@ do {
     d++
 } while (d < 3);
 ```
+
+## Includes and Bindings (`include`, `let`, `set`)
+
+Rook lets you import `.rk` files or folders of `.rk` files and bind them to short names so you can run them anywhere, including inside loops. Each included file keeps its own isolated variable scope.
+
+### `include { ... }`
+
+Imports one or more `.rk` files or directories. Paths can be quoted or unquoted, with or without `path=`:
+
+```rook
+include {
+    path=/home/cachy/rook/hello.rk
+    path=/home/cachy/downloads
+}
+```
+
+When a directory is given, all `.rk` files inside that directory are loaded in alphabetical order.
+
+### `let(name) { include { ... } }`
+
+Groups included files or folders under a name or number (`let(hello)` or `let(1)`):
+
+```rook
+let(hello) {
+    include { path=/home/cachy/rook/hello.rk }
+}
+
+let(mods) {
+    include { path=/home/cachy/rook }
+}
+```
+
+### `set { ... }` and Running Bindings
+
+Use `set` to bind a `let` entry (or a specific file inside a folder using `|filename.rk`) to a short name, then run it by writing that name as a statement:
+
+```rook
+// Bind a single-file let
+set { a = let.hello }
+
+// Bind a specific file from a folder let (full filename with .rk)
+set { b = let.mods|hello.rk }
+
+// Bind all .rk files from a folder let
+set { all = let.mods }
+
+loop(5) {
+    a
+}
+b
+all
+```

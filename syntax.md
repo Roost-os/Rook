@@ -185,10 +185,4 @@ set { all = let.mods|* }
 loop(5) {
     a
 }
-
-// Run `b` once (executes hello.rk)
-b
-
-// Run `all` once (executes every .rk file in mods)
-all
 ```

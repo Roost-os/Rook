@@ -2,7 +2,7 @@
 
 Detailed documentation for each Rook feature is organized under `syntax/`:
 
-- [Comments](syntax/basics/comments.md) (`//`, `/* ... */`)
+- [Comments](syntax/comments/comments.md) (`//`, `/* ... */`)
 - [Variables](syntax/variables/variables.md) (`int`, `float`, reassignment, `++`, `--`)
 - [Input and Output](syntax/io/io.md) (`show:`, `take:`, `take: 'run()'`)
 - [Loops](syntax/loops/loops.md) (`loop(n)`, `for`, `while`, `do ... while`)

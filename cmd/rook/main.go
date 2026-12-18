@@ -8,11 +8,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/TattvaOrg/Rook/internal/codegen"
-	"github.com/TattvaOrg/Rook/internal/elf"
-	"github.com/TattvaOrg/Rook/internal/ir"
-	"github.com/TattvaOrg/Rook/internal/lexer"
-	"github.com/TattvaOrg/Rook/internal/parser"
+	"github.com/TattvaOrg/Rook/compiler/codegen"
+	"github.com/TattvaOrg/Rook/compiler/elf"
+	"github.com/TattvaOrg/Rook/compiler/ir"
+	"github.com/TattvaOrg/Rook/compiler/lexer"
+	"github.com/TattvaOrg/Rook/compiler/parser"
 )
 
 var version = "dev"

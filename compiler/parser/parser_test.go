@@ -3,7 +3,7 @@ package parser
 import (
 	"testing"
 
-	"github.com/TattvaOrg/Rook/internal/lexer"
+	"github.com/TattvaOrg/Rook/compiler/lexer"
 )
 
 func TestParseShow(t *testing.T) {

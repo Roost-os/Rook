@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/TattvaOrg/Rook/internal/ir"
+	"github.com/TattvaOrg/Rook/compiler/ir"
 )
 
 type ripPatch struct {

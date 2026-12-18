@@ -1,0 +1,60 @@
+name: Rolling Main
+
+on:
+  push:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  rolling-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests and vet
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: Build standalone rook binary
+        run: |
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o rook-linux-amd64 ./cmd/rook
+          sha256sum rook-linux-amd64 > rook-linux-amd64.sha256
+
+      - name: Verify rook fly on example
+        run: |
+          ./rook-linux-amd64 fly examples/hello.rk
+          test "$(./hello)" = "helloworld"
+          rm -f ./hello
+
+      - name: Publish rolling pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -f rolling
+          git push -f origin rolling
+          if gh release view rolling >/dev/null 2>&1; then
+            gh release upload rolling rook-linux-amd64 rook-linux-amd64.sha256 --clobber
+          else
+            gh release create rolling rook-linux-amd64 rook-linux-amd64.sha256 \
+              --prerelease \
+              --title "Rolling main" \
+              --notes "Automated rolling build from main."
+          fi

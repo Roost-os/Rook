@@ -1,0 +1,64 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "fix/**"
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - "**.md"
+      - "docs/**"
+      - "LICENSE"
+      - ".gitignore"
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Check formatting and vet
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "unformatted files:"
+            echo "$unformatted"
+            exit 1
+          fi
+          go vet ./...
+
+      - name: Build rook and run unit tests
+        run: |
+          go build -o rook ./cmd/rook
+          go test -v ./...
+
+      - name: Verify rook fly end-to-end
+        run: |
+          ./rook fly examples/hello.rk
+          output=$(./hello)
+          if [ "$output" != "helloworld" ]; then
+            echo "unexpected output: $output"
+            exit 1
+          fi
+          file_info=$(file ./hello)
+          echo "$file_info"
+          echo "$file_info" | grep -q "ELF 64-bit LSB executable"
+          echo "$file_info" | grep -q "statically linked"
+          ldd_info=$(ldd ./hello 2>&1 || true)
+          echo "$ldd_info"
+          echo "$ldd_info" | grep -q "not a dynamic executable"

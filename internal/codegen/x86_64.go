@@ -8,9 +8,9 @@ import (
 )
 
 type dataPatch struct {
-	dispOffset   int
-	instrEnd     int
-	dataOffset   int
+	dispOffset int
+	instrEnd   int
+	dataOffset int
 }
 
 // CompileX86_64 lowers an IR module into raw x86_64 Linux machine code

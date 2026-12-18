@@ -28,16 +28,16 @@ func BuildExecutable(payload []byte) []byte {
 	buf[6] = 1 // EI_VERSION: EV_CURRENT
 	buf[7] = 0 // EI_OSABI: System V
 
-	binary.LittleEndian.PutUint16(buf[16:18], 2)          // e_type: ET_EXEC
-	binary.LittleEndian.PutUint16(buf[18:20], 62)         // e_machine: EM_X86_64
-	binary.LittleEndian.PutUint32(buf[20:24], 1)          // e_version: EV_CURRENT
-	binary.LittleEndian.PutUint64(buf[24:32], entryAddr)  // e_entry
-	binary.LittleEndian.PutUint64(buf[32:40], ehdrSize)   // e_phoff
-	binary.LittleEndian.PutUint64(buf[40:48], 0)          // e_shoff
-	binary.LittleEndian.PutUint32(buf[48:52], 0)          // e_flags
-	binary.LittleEndian.PutUint16(buf[52:54], 64)         // e_ehsize
-	binary.LittleEndian.PutUint16(buf[54:56], 56)         // e_phentsize
-	binary.LittleEndian.PutUint16(buf[56:58], 1)          // e_phnum
+	binary.LittleEndian.PutUint16(buf[16:18], 2)         // e_type: ET_EXEC
+	binary.LittleEndian.PutUint16(buf[18:20], 62)        // e_machine: EM_X86_64
+	binary.LittleEndian.PutUint32(buf[20:24], 1)         // e_version: EV_CURRENT
+	binary.LittleEndian.PutUint64(buf[24:32], entryAddr) // e_entry
+	binary.LittleEndian.PutUint64(buf[32:40], ehdrSize)  // e_phoff
+	binary.LittleEndian.PutUint64(buf[40:48], 0)         // e_shoff
+	binary.LittleEndian.PutUint32(buf[48:52], 0)         // e_flags
+	binary.LittleEndian.PutUint16(buf[52:54], 64)        // e_ehsize
+	binary.LittleEndian.PutUint16(buf[54:56], 56)        // e_phentsize
+	binary.LittleEndian.PutUint16(buf[56:58], 1)         // e_phnum
 
 	// Program Header (56 bytes at offset 64)
 	ph := buf[ehdrSize : ehdrSize+phdrSize]

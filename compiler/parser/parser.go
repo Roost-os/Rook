@@ -58,7 +58,7 @@ type ShowStmt struct {
 
 func (ShowStmt) stmtNode() {}
 
-// RunStmt represents `run: "command"`.
+// RunStmt represents `run: 'command'` or `run('command')`.
 type RunStmt struct {
 	Cmd  string
 	Line int
@@ -66,6 +66,22 @@ type RunStmt struct {
 }
 
 func (RunStmt) stmtNode() {}
+
+// RunDynamicStmt represents `run()` which executes the command read by `take: 'run()'`.
+type RunDynamicStmt struct {
+	Line int
+	Col  int
+}
+
+func (RunDynamicStmt) stmtNode() {}
+
+// TakeRunStmt represents `take: 'run()'`.
+type TakeRunStmt struct {
+	Line int
+	Col  int
+}
+
+func (TakeRunStmt) stmtNode() {}
 
 // DeclStmt represents `int a = 10` or `float b = 10.10`.
 type DeclStmt struct {
@@ -387,18 +403,40 @@ func (p *parser) parseStmt() (Stmt, error) {
 		return stmt, nil
 
 	case "run":
-		if p.peek().Type != lexer.TokenColon {
-			return nil, fmt.Errorf("line %d:%d: expected ':' after 'run'", tok.Line, tok.Col)
+		if p.peek().Type == lexer.TokenColon {
+			p.next()
+			arg := p.next()
+			if arg.Type != lexer.TokenSingleString && arg.Type != lexer.TokenString {
+				return nil, fmt.Errorf("line %d:%d: expected command string after 'run:', got %q", arg.Line, arg.Col, arg.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 		}
-		p.next()
-		arg := p.next()
-		if arg.Type != lexer.TokenString {
-			return nil, fmt.Errorf("line %d:%d: expected command string after 'run:', got %q", arg.Line, arg.Col, arg.Literal)
+		if p.peek().Type == lexer.TokenLParen {
+			p.next()
+			if p.peek().Type == lexer.TokenRParen {
+				p.next()
+				if err := p.expectEndOfStmt(); err != nil {
+					return nil, err
+				}
+				return RunDynamicStmt{Line: tok.Line, Col: tok.Col}, nil
+			}
+			arg := p.next()
+			if arg.Type != lexer.TokenSingleString && arg.Type != lexer.TokenString {
+				return nil, fmt.Errorf("line %d:%d: expected command string or ')' in run(...), got %q", arg.Line, arg.Col, arg.Literal)
+			}
+			rp := p.next()
+			if rp.Type != lexer.TokenRParen {
+				return nil, fmt.Errorf("line %d:%d: expected ')' after command in run(...), got %q", rp.Line, rp.Col, rp.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 		}
-		if err := p.expectEndOfStmt(); err != nil {
-			return nil, err
-		}
-		return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
+		return nil, fmt.Errorf("line %d:%d: expected ':' or '(' after 'run'", tok.Line, tok.Col)
 
 	case "take":
 		if p.peek().Type != lexer.TokenColon {
@@ -406,8 +444,17 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		p.next()
 		arg := p.next()
+		if arg.Type == lexer.TokenSingleString {
+			if arg.Literal != "run()" {
+				return nil, fmt.Errorf("line %d:%d: expected 'run()' in take:, got %q", arg.Line, arg.Col, arg.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return TakeRunStmt{Line: tok.Line, Col: tok.Col}, nil
+		}
 		if arg.Type != lexer.TokenIdent {
-			return nil, fmt.Errorf("line %d:%d: expected variable name after 'take:'", arg.Line, arg.Col)
+			return nil, fmt.Errorf("line %d:%d: expected variable name or 'run()' after 'take:'", arg.Line, arg.Col)
 		}
 		if err := p.expectEndOfStmt(); err != nil {
 			return nil, err

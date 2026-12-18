@@ -17,6 +17,8 @@ type OpKind int
 const (
 	OpPrint OpKind = iota
 	OpRun
+	OpRunDynamic
+	OpTakeRun
 	OpStoreInt
 	OpStoreFloat
 	OpAssignInt
@@ -197,6 +199,16 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
 				Op:   OpRun,
 				Text: s.Cmd,
+			})
+
+		case parser.RunDynamicStmt:
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op: OpRunDynamic,
+			})
+
+		case parser.TakeRunStmt:
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op: OpTakeRun,
 			})
 
 		case parser.TakeStmt:
@@ -632,6 +644,10 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: PRINT %q\n", i, instr.Text)
 		case OpRun:
 			fmt.Fprintf(&sb, "%04d: RUN %q\n", i, instr.Text)
+		case OpRunDynamic:
+			fmt.Fprintf(&sb, "%04d: RUN_DYNAMIC\n", i)
+		case OpTakeRun:
+			fmt.Fprintf(&sb, "%04d: TAKE_RUN\n", i)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

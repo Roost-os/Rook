@@ -222,3 +222,35 @@ func TestParseRun(t *testing.T) {
 		t.Fatalf("unexpected stmt: %#v", prog.Statements[0])
 	}
 }
+
+func TestParseSingleQuoteAndDynamicRun(t *testing.T) {
+	src := `
+run: 'echo one'
+run('echo two')
+take : 'run()'
+run()
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 4 {
+		t.Fatalf("got %d statements, want 4", len(prog.Statements))
+	}
+	if r, ok := prog.Statements[0].(RunStmt); !ok || r.Cmd != "echo one" {
+		t.Fatalf("stmt[0] = %#v", prog.Statements[0])
+	}
+	if r, ok := prog.Statements[1].(RunStmt); !ok || r.Cmd != "echo two" {
+		t.Fatalf("stmt[1] = %#v", prog.Statements[1])
+	}
+	if _, ok := prog.Statements[2].(TakeRunStmt); !ok {
+		t.Fatalf("stmt[2] = %#v, want TakeRunStmt", prog.Statements[2])
+	}
+	if _, ok := prog.Statements[3].(RunDynamicStmt); !ok {
+		t.Fatalf("stmt[3] = %#v, want RunDynamicStmt", prog.Statements[3])
+	}
+}

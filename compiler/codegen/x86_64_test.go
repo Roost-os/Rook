@@ -243,3 +243,19 @@ run: "printf 'done\n'"
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestDynamicRunAndSingleQuotes(t *testing.T) {
+	src := `
+run: 'echo static-sq'
+run('echo paren-sq')
+loop(2) {
+    take : 'run()'
+    run()
+}
+`
+	got := compileAndRun(t, src, "echo first-dyn\necho second-dyn\n")
+	want := "static-sq\nparen-sq\nfirst-dyn\nsecond-dyn\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

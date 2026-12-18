@@ -243,9 +243,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	inBufOff := outBufOff + 64
 	envpOff := inBufOff + 128
 	runArgvOff := envpOff + 8
-	bssSize := uint64(runArgvOff + 32)
+	cmdBufOff := runArgvOff + 32
+	bssSize := uint64(cmdBufOff + 256)
 
-	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat, needRun bool
+	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat, needRun, needTakeRun bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -257,8 +258,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeInt = true
 		case ir.OpTakeFloat:
 			needTakeFloat = true
-		case ir.OpRun:
+		case ir.OpRun, ir.OpRunDynamic:
 			needRun = true
+		case ir.OpTakeRun:
+			needTakeRun = true
 		}
 	}
 
@@ -297,6 +300,17 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			// lea rax, [rip + cmdOff]
 			a.leaRodata(0x05, cmdOff)
 			a.call("fn_run_cmd")
+
+		case ir.OpRunDynamic:
+			a.leaBss(0x05, cmdBufOff) // lea rax, [rip + cmdBufOff]
+			a.emit(0x80, 0x38, 0x00)  // cmp byte [rax], 0
+			a.emit(0x74, 0x05)        // je +5 (skip 5-byte call)
+			a.call("fn_run_cmd")
+
+		case ir.OpTakeRun:
+			a.leaBss(0x1d, cmdBufOff) // lea rbx, [rip + cmdBufOff]
+			a.emit(0x49, 0xc7, 0xc3, 0xff, 0, 0, 0)
+			a.call("fn_read_line_into")
 
 		case ir.OpStoreInt:
 			// mov rax, imm64
@@ -386,7 +400,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	if needPrintFloat {
 		emitPrintFloatHelper(a, outBufOff)
 	}
-	if needTakeInt || needTakeFloat {
+	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)
 	}
 	if needTakeInt {
@@ -643,10 +657,14 @@ func emitPrintFloatHelper(a *asm, outBufOff int) {
 
 func emitReadLineHelper(a *asm, inBufOff int) {
 	a.label("fn_read_line")
-	// Read 1 byte at a time until '\n' or EOF so piped/multi-line stdin works.
-	// rbx = current write ptr, r11 = remaining capacity (127)
-	a.leaBss(0x1d, inBufOff)                // lea rbx, [rip + inBuf] -> 48 8d 1d <disp32>
+	a.leaBss(0x1d, inBufOff)                // lea rbx, [rip + inBuf]
 	a.emit(0x49, 0xc7, 0xc3, 0x7f, 0, 0, 0) // mov r11, 127
+	a.call("fn_read_line_into")
+	a.leaBss(0x35, inBufOff) // lea rsi, [rip + inBuf]
+	a.emit(0xc3)
+
+	// fn_read_line_into: reads 1 byte at a time into [rbx] up to r11 bytes until '\n' or EOF.
+	a.label("fn_read_line_into")
 	a.label("rl_loop")
 	a.emit(0x4d, 0x85, 0xdb)                // test r11, r11
 	a.jcc(0x84, "rl_done")                  // jz rl_done
@@ -664,7 +682,6 @@ func emitReadLineHelper(a *asm, inBufOff int) {
 	a.jmp("rl_loop")
 	a.label("rl_done")
 	a.emit(0xc6, 0x03, 0x00) // mov byte [rbx], 0
-	a.leaBss(0x35, inBufOff) // lea rsi, [rip + inBuf]
 	a.emit(0xc3)
 }
 

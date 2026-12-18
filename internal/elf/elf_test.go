@@ -7,7 +7,7 @@ import (
 
 func TestBuildExecutableHeader(t *testing.T) {
 	payload := []byte{0x90}
-	bin := BuildExecutable(payload)
+	bin := BuildExecutable(payload, 16)
 
 	if len(bin) != int(headerSize)+1 {
 		t.Fatalf("got binary length %d, want %d", len(bin), int(headerSize)+1)

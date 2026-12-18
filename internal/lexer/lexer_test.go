@@ -47,6 +47,23 @@ func TestLexHashIsRejected(t *testing.T) {
 	}
 }
 
+func TestLexDeclAndTake(t *testing.T) {
+	src := "int a = 10\nfloat b = 10.10\ntake :a\n"
+	tokens, err := Lex(src)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tokens[0].Type != TokenIdent || tokens[0].Literal != "int" {
+		t.Fatalf("expected 'int', got %#v", tokens[0])
+	}
+	if tokens[3].Type != TokenInt || tokens[3].Literal != "10" {
+		t.Fatalf("expected int 10, got %#v", tokens[3])
+	}
+	if tokens[8].Type != TokenFloat || tokens[8].Literal != "10.10" {
+		t.Fatalf("expected float 10.10, got %#v", tokens[8])
+	}
+}
+
 func TestLexUnterminatedString(t *testing.T) {
 	_, err := Lex(`show: "unterminated`)
 	if err == nil {

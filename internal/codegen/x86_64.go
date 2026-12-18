@@ -3,22 +3,229 @@ package codegen
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 
 	"github.com/TattvaOrg/Rook/internal/ir"
 )
 
-type dataPatch struct {
+type ripPatch struct {
 	dispOffset int
 	instrEnd   int
-	dataOffset int
+	targetKind int // 0 = rodata, 1 = bss
+	offset     int
+}
+
+type relPatch struct {
+	dispOffset int
+	instrEnd   int
+	label      string
+}
+
+type asm struct {
+	code       []byte
+	rodata     []byte
+	labels     map[string]int
+	ripPatches []ripPatch
+	relPatches []relPatch
+}
+
+func newAsm() *asm {
+	return &asm{
+		labels: make(map[string]int),
+	}
+}
+
+func (a *asm) label(name string) {
+	a.labels[name] = len(a.code)
+}
+
+func (a *asm) emit(b ...byte) {
+	a.code = append(a.code, b...)
+}
+
+func (a *asm) emitU32(v uint32) {
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], v)
+	a.code = append(a.code, buf[:]...)
+}
+
+func (a *asm) emitU64(v uint64) {
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], v)
+	a.code = append(a.code, buf[:]...)
+}
+
+func (a *asm) addRodata(b []byte) int {
+	off := len(a.rodata)
+	a.rodata = append(a.rodata, b...)
+	return off
+}
+
+func (a *asm) addRodataU64(v uint64) int {
+	var buf [8]byte
+	binary.LittleEndian.PutUint64(buf[:], v)
+	return a.addRodata(buf[:])
+}
+
+func (a *asm) leaRodata(modrm byte, rodataOff int) {
+	// 48 8d <modrm> <disp32>
+	a.emit(0x48, 0x8d, modrm)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     rodataOff,
+	})
+}
+
+func (a *asm) leaBss(modrm byte, bssOff int) {
+	a.emit(0x48, 0x8d, modrm)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) movRaxFromBss(bssOff int) {
+	// mov rax, [rip + disp32] -> 48 8b 05 <disp32>
+	a.emit(0x48, 0x8b, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) movBssFromRax(bssOff int) {
+	// mov [rip + disp32], rax -> 48 89 05 <disp32>
+	a.emit(0x48, 0x89, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) movsdXmm0FromRodata(rodataOff int) {
+	// movsd xmm0, [rip + disp32] -> f2 0f 10 05 <disp32>
+	a.emit(0xf2, 0x0f, 0x10, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     rodataOff,
+	})
+}
+
+func (a *asm) movsdXmm1FromRodata(rodataOff int) {
+	// movsd xmm1, [rip + disp32] -> f2 0f 10 0d <disp32>
+	a.emit(0xf2, 0x0f, 0x10, 0x0d)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     rodataOff,
+	})
+}
+
+func (a *asm) movsdXmm0FromBss(bssOff int) {
+	a.emit(0xf2, 0x0f, 0x10, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) movsdBssFromXmm0(bssOff int) {
+	// movsd [rip + disp32], xmm0 -> f2 0f 11 05 <disp32>
+	a.emit(0xf2, 0x0f, 0x11, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) call(label string) {
+	a.emit(0xe8)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.relPatches = append(a.relPatches, relPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		label:      label,
+	})
+}
+
+func (a *asm) jmp(label string) {
+	a.emit(0xe9)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.relPatches = append(a.relPatches, relPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		label:      label,
+	})
+}
+
+func (a *asm) jcc(cc byte, label string) {
+	a.emit(0x0f, cc)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.relPatches = append(a.relPatches, relPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		label:      label,
+	})
 }
 
 // CompileX86_64 lowers an IR module into raw x86_64 Linux machine code
-// followed by read-only string data.
-func CompileX86_64(mod *ir.Module) ([]byte, error) {
-	var code []byte
-	var data []byte
-	var patches []dataPatch
+// followed by read-only data, and returns the required .bss size.
+func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
+	a := newAsm()
+
+	slotsBytes := mod.NumSlots * 8
+	outBufOff := slotsBytes
+	inBufOff := outBufOff + 64
+	bssSize := uint64(inBufOff + 128)
+
+	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat bool
+	for _, instr := range mod.Instrs {
+		switch instr.Op {
+		case ir.OpPrintInt:
+			needPrintInt = true
+		case ir.OpPrintFloat:
+			needPrintFloat = true
+			needPrintInt = true
+		case ir.OpTakeInt:
+			needTakeInt = true
+		case ir.OpTakeFloat:
+			needTakeFloat = true
+		}
+	}
 
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
@@ -27,60 +234,475 @@ func CompileX86_64(mod *ir.Module) ([]byte, error) {
 			if len(textBytes) == 0 {
 				continue
 			}
-
-			dataOffset := len(data)
-			data = append(data, textBytes...)
-
+			dataOff := a.addRodata(textBytes)
 			// mov rax, 1 (sys_write)
-			code = append(code, 0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00)
+			a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00)
 			// mov rdi, 1 (stdout)
-			code = append(code, 0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00)
-
+			a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00)
 			// lea rsi, [rip + disp32]
-			code = append(code, 0x48, 0x8d, 0x35)
-			dispOffset := len(code)
-			code = append(code, 0x00, 0x00, 0x00, 0x00)
-			instrEnd := len(code)
-			patches = append(patches, dataPatch{
-				dispOffset: dispOffset,
-				instrEnd:   instrEnd,
-				dataOffset: dataOffset,
-			})
-
-			// mov rdx, len(textBytes)
-			code = append(code, 0x48, 0xc7, 0xc2)
-			var lenBuf [4]byte
-			binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(textBytes)))
-			code = append(code, lenBuf[:]...)
-
+			a.leaRodata(0x35, dataOff)
+			// mov rdx, len
+			a.emit(0x48, 0xc7, 0xc2)
+			a.emitU32(uint32(len(textBytes)))
 			// syscall
-			code = append(code, 0x0f, 0x05)
+			a.emit(0x0f, 0x05)
+
+		case ir.OpStoreInt:
+			// mov rax, imm64
+			a.emit(0x48, 0xb8)
+			a.emitU64(uint64(instr.IntVal))
+			a.movBssFromRax(instr.Slot * 8)
+
+		case ir.OpStoreFloat:
+			roOff := a.addRodataU64(math.Float64bits(instr.FloatVal))
+			a.movsdXmm0FromRodata(roOff)
+			a.movsdBssFromXmm0(instr.Slot * 8)
+
+		case ir.OpPrintInt:
+			a.movRaxFromBss(instr.Slot * 8)
+			a.call("fn_print_int")
+
+		case ir.OpPrintFloat:
+			a.movsdXmm0FromBss(instr.Slot * 8)
+			a.call("fn_print_float")
+
+		case ir.OpTakeInt:
+			a.call("fn_take_int")
+			a.movBssFromRax(instr.Slot * 8)
+
+		case ir.OpTakeFloat:
+			a.call("fn_take_float")
+			a.movsdBssFromXmm0(instr.Slot * 8)
 
 		case ir.OpExit:
 			// mov rax, 60 (sys_exit)
-			code = append(code, 0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00)
+			a.emit(0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00)
 			// mov rdi, code
-			code = append(code, 0x48, 0xc7, 0xc7)
-			var codeBuf [4]byte
-			binary.LittleEndian.PutUint32(codeBuf[:], uint32(int32(instr.Code)))
-			code = append(code, codeBuf[:]...)
+			a.emit(0x48, 0xc7, 0xc7)
+			a.emitU32(uint32(int32(instr.Code)))
 			// syscall
-			code = append(code, 0x0f, 0x05)
+			a.emit(0x0f, 0x05)
 
 		default:
-			return nil, fmt.Errorf("unsupported IR opcode %d", instr.Op)
+			return nil, 0, fmt.Errorf("unsupported IR opcode %d", instr.Op)
 		}
 	}
 
-	codeLen := len(code)
-	for _, p := range patches {
-		target := codeLen + p.dataOffset
-		disp := int32(target - p.instrEnd)
-		binary.LittleEndian.PutUint32(code[p.dispOffset:p.dispOffset+4], uint32(disp))
+	if needPrintInt {
+		emitPrintIntHelper(a, outBufOff)
+	}
+	if needPrintFloat {
+		emitPrintFloatHelper(a, outBufOff)
+	}
+	if needTakeInt || needTakeFloat {
+		emitReadLineHelper(a, inBufOff)
+	}
+	if needTakeInt {
+		emitTakeIntHelper(a, inBufOff)
+	}
+	if needTakeFloat {
+		emitTakeFloatHelper(a, inBufOff)
 	}
 
-	out := make([]byte, 0, len(code)+len(data))
-	out = append(out, code...)
-	out = append(out, data...)
-	return out, nil
+	codeLen := len(a.code)
+	rodataLen := len(a.rodata)
+
+	for _, p := range a.ripPatches {
+		target := codeLen + p.offset
+		if p.targetKind == 1 {
+			target = codeLen + rodataLen + p.offset
+		}
+		disp := int32(target - p.instrEnd)
+		binary.LittleEndian.PutUint32(a.code[p.dispOffset:p.dispOffset+4], uint32(disp))
+	}
+
+	for _, p := range a.relPatches {
+		target, ok := a.labels[p.label]
+		if !ok {
+			return nil, 0, fmt.Errorf("undefined internal label %q", p.label)
+		}
+		disp := int32(target - p.instrEnd)
+		binary.LittleEndian.PutUint32(a.code[p.dispOffset:p.dispOffset+4], uint32(disp))
+	}
+
+	out := make([]byte, 0, codeLen+rodataLen)
+	out = append(out, a.code...)
+	out = append(out, a.rodata...)
+	return out, bssSize, nil
+}
+
+// emitPrintIntHelper emits fn_print_int (prints rax + '\n') and fn_print_int_raw (prints rax without '\n').
+func emitPrintIntHelper(a *asm, outBufOff int) {
+	// fn_print_int: sets r8 = 1 (append '\n'), falls through to print_int_common
+	a.label("fn_print_int")
+	// mov r8d, 1 -> 41 b8 01 00 00 00
+	a.emit(0x41, 0xb8, 0x01, 0x00, 0x00, 0x00)
+	a.jmp("print_int_common")
+
+	a.label("fn_print_int_raw")
+	// xor r8d, r8d -> 45 31 c0
+	a.emit(0x45, 0x31, 0xc0)
+
+	a.label("print_int_common")
+	// lea rdi, [rip + outBuf + 63]
+	a.leaBss(0x3d, outBufOff+63)
+	// mov rsi, rdi (end pointer) -> 48 89 fe
+	a.emit(0x48, 0x89, 0xfe)
+	// test r8d, r8d -> 45 85 c0
+	a.emit(0x45, 0x85, 0xc0)
+	a.jcc(0x84, "pi_no_nl")
+	// dec rsi -> 48 ff ce
+	a.emit(0x48, 0xff, 0xce)
+	// mov byte [rsi], '\n' -> c6 06 0a
+	a.emit(0xc6, 0x06, 0x0a)
+	a.label("pi_no_nl")
+
+	// xor r9d, r9d (neg flag = 0) -> 45 31 c9
+	a.emit(0x45, 0x31, 0xc9)
+	// test rax, rax -> 48 85 c0
+	a.emit(0x48, 0x85, 0xc0)
+	a.jcc(0x8d, "pi_nonneg")
+	// mov r9d, 1 -> 41 b9 01 00 00 00
+	a.emit(0x41, 0xb9, 0x01, 0x00, 0x00, 0x00)
+	// neg rax -> 48 f7 d8
+	a.emit(0x48, 0xf7, 0xd8)
+	a.label("pi_nonneg")
+
+	// mov rcx, 10 -> 48 c7 c1 0a 00 00 00
+	a.emit(0x48, 0xc7, 0xc1, 0x0a, 0x00, 0x00, 0x00)
+	a.label("pi_digit_loop")
+	// xor rdx, rdx -> 48 31 d2
+	a.emit(0x48, 0x31, 0xd2)
+	// div rcx -> 48 f7 f1
+	a.emit(0x48, 0xf7, 0xf1)
+	// add dl, '0' -> 80 c2 30
+	a.emit(0x80, 0xc2, 0x30)
+	// dec rsi -> 48 ff ce
+	a.emit(0x48, 0xff, 0xce)
+	// mov [rsi], dl -> 88 16
+	a.emit(0x88, 0x16)
+	// test rax, rax -> 48 85 c0
+	a.emit(0x48, 0x85, 0xc0)
+	a.jcc(0x85, "pi_digit_loop")
+
+	// test r9d, r9d -> 45 85 c9
+	a.emit(0x45, 0x85, 0xc9)
+	a.jcc(0x84, "pi_write")
+	// dec rsi -> 48 ff ce
+	a.emit(0x48, 0xff, 0xce)
+	// mov byte [rsi], '-' -> c6 06 2d
+	a.emit(0xc6, 0x06, 0x2d)
+
+	a.label("pi_write")
+	// rdx = rdi - rsi
+	// mov rdx, rdi -> 48 89 fa
+	a.emit(0x48, 0x89, 0xfa)
+	// sub rdx, rsi -> 48 29 f2
+	a.emit(0x48, 0x29, 0xf2)
+	// mov rax, 1
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00)
+	// mov rdi, 1
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00)
+	// syscall
+	a.emit(0x0f, 0x05)
+	// ret
+	a.emit(0xc3)
+}
+
+func emitPrintFloatHelper(a *asm, outBufOff int) {
+	zeroOff := a.addRodataU64(0)
+	signMaskOff := a.addRodataU64(0x8000000000000000)
+	millionOff := a.addRodataU64(math.Float64bits(1000000.0))
+	halfOff := a.addRodataU64(math.Float64bits(0.5))
+	minusCharOff := a.addRodata([]byte{'-'})
+	dotCharOff := a.addRodata([]byte{'.'})
+
+	a.label("fn_print_float")
+	// Compare xmm0 with 0.0: ucomisd xmm0, [rip + zeroOff] -> 66 0f 2e 05 <disp32>
+	a.emit(0x66, 0x0f, 0x2e, 0x05)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     zeroOff,
+	})
+	a.jcc(0x83, "pf_nonneg") // jae pf_nonneg
+
+	// Negate xmm0: xorpd xmm0, [rip + signMaskOff] -> 66 0f 57 05 <disp32>
+	// Save xmm0 on stack around sys_write: sub rsp, 16; movsd [rsp], xmm0
+	a.emit(0x48, 0x83, 0xec, 0x10)          // sub rsp, 16
+	a.emit(0xf2, 0x0f, 0x11, 0x04, 0x24)    // movsd [rsp], xmm0
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // mov rax, 1
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0) // mov rdi, 1
+	a.leaRodata(0x35, minusCharOff)         // lea rsi, '-'
+	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0) // mov rdx, 1
+	a.emit(0x0f, 0x05)                      // syscall
+	a.emit(0xf2, 0x0f, 0x10, 0x04, 0x24)    // movsd xmm0, [rsp]
+	a.emit(0x48, 0x83, 0xc4, 0x10)          // add rsp, 16
+	a.emit(0x66, 0x0f, 0x57, 0x05)          // xorpd xmm0, [rip + signMaskOff]
+	dispOff2 := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff2,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     signMaskOff,
+	})
+
+	a.label("pf_nonneg")
+	// cvttsd2si rax, xmm0 -> f2 48 0f 2c c0
+	a.emit(0xf2, 0x48, 0x0f, 0x2c, 0xc0)
+	// cvtsi2sd xmm1, rax -> f2 48 0f 2a c8
+	a.emit(0xf2, 0x48, 0x0f, 0x2a, 0xc8)
+	// subsd xmm0, xmm1 -> f2 0f 5c c1
+	a.emit(0xf2, 0x0f, 0x5c, 0xc1)
+	// mulsd xmm0, [millionOff] -> f2 0f 59 05 <disp32>
+	a.emit(0xf2, 0x0f, 0x59, 0x05)
+	dispOff3 := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff3,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     millionOff,
+	})
+	// addsd xmm0, [halfOff] -> f2 0f 58 05 <disp32>
+	a.emit(0xf2, 0x0f, 0x58, 0x05)
+	dispOff4 := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff4,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     halfOff,
+	})
+	// cvttsd2si rbx, xmm0 -> f2 48 0f 2c d8
+	a.emit(0xf2, 0x48, 0x0f, 0x2c, 0xd8)
+	// If rbx >= 1000000, carry into integer part
+	// cmp rbx, 1000000 -> 48 81 fb 40 42 0f 00
+	a.emit(0x48, 0x81, 0xfb, 0x40, 0x42, 0x0f, 0x00)
+	a.jcc(0x8c, "pf_no_carry") // jl
+	// sub rbx, 1000000 -> 48 81 eb 40 42 0f 00
+	a.emit(0x48, 0x81, 0xeb, 0x40, 0x42, 0x0f, 0x00)
+	// inc rax -> 48 ff c0
+	a.emit(0x48, 0xff, 0xc0)
+	a.label("pf_no_carry")
+
+	// Save rbx (frac) on stack, print integer part rax
+	a.emit(0x53) // push rbx
+	a.call("fn_print_int_raw")
+
+	// Print '.'
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, dotCharOff)
+	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	// Pop frac into rax
+	a.emit(0x58) // pop rax
+	// Format 6 digits into outBuf[0..5]
+	// lea rdi, [rip + outBuf + 5]
+	a.leaBss(0x3d, outBufOff+5)
+	// mov rcx, 10
+	a.emit(0x48, 0xc7, 0xc1, 0x0a, 0x00, 0x00, 0x00)
+	// mov r8, 6 (counter) -> 49 c7 c0 06 00 00 00
+	a.emit(0x49, 0xc7, 0xc0, 0x06, 0x00, 0x00, 0x00)
+	a.label("pf_frac_loop")
+	a.emit(0x48, 0x31, 0xd2) // xor rdx, rdx
+	a.emit(0x48, 0xf7, 0xf1) // div rcx
+	a.emit(0x80, 0xc2, 0x30) // add dl, '0'
+	a.emit(0x88, 0x17)       // mov [rdi], dl
+	a.emit(0x48, 0xff, 0xcf) // dec rdi
+	a.emit(0x49, 0xff, 0xc8) // dec r8
+	a.jcc(0x85, "pf_frac_loop")
+
+	// Trim trailing '0's from len=6 down to min 1
+	// lea rsi, [rip + outBuf]
+	a.leaBss(0x35, outBufOff)
+	// mov rdx, 6
+	a.emit(0x48, 0xc7, 0xc2, 0x06, 0x00, 0x00, 0x00)
+	a.label("pf_trim_loop")
+	// cmp rdx, 1 -> 48 83 fa 01
+	a.emit(0x48, 0x83, 0xfa, 0x01)
+	a.jcc(0x8e, "pf_trim_done") // jle
+	// cmp byte [rsi + rdx - 1], '0' -> 80 7c 16 ff 30
+	a.emit(0x80, 0x7c, 0x16, 0xff, 0x30)
+	a.jcc(0x85, "pf_trim_done") // jne
+	a.emit(0x48, 0xff, 0xca)    // dec rdx
+	a.jmp("pf_trim_loop")
+
+	a.label("pf_trim_done")
+	// Append '\n' at [rsi + rdx] -> c6 04 16 0a
+	a.emit(0xc6, 0x04, 0x16, 0x0a)
+	// inc rdx -> 48 ff c2
+	a.emit(0x48, 0xff, 0xc2)
+	// sys_write(1, rsi, rdx)
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+}
+
+func emitReadLineHelper(a *asm, inBufOff int) {
+	a.label("fn_read_line")
+	// Read 1 byte at a time until '\n' or EOF so piped/multi-line stdin works.
+	// rbx = current write ptr, r11 = remaining capacity (127)
+	a.leaBss(0x1d, inBufOff)                // lea rbx, [rip + inBuf] -> 48 8d 1d <disp32>
+	a.emit(0x49, 0xc7, 0xc3, 0x7f, 0, 0, 0) // mov r11, 127
+	a.label("rl_loop")
+	a.emit(0x4d, 0x85, 0xdb)                // test r11, r11
+	a.jcc(0x84, "rl_done")                  // jz rl_done
+	a.emit(0x48, 0xc7, 0xc0, 0x00, 0, 0, 0) // mov rax, 0 (sys_read)
+	a.emit(0x48, 0xc7, 0xc7, 0x00, 0, 0, 0) // mov rdi, 0 (stdin)
+	a.emit(0x48, 0x89, 0xde)                // mov rsi, rbx
+	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0) // mov rdx, 1
+	a.emit(0x0f, 0x05)                      // syscall
+	a.emit(0x48, 0x83, 0xf8, 0x01)          // cmp rax, 1
+	a.jcc(0x8c, "rl_done")                  // jl rl_done (EOF or error)
+	a.emit(0x80, 0x3b, 0x0a)                // cmp byte [rbx], '\n'
+	a.jcc(0x84, "rl_done")                  // je rl_done
+	a.emit(0x48, 0xff, 0xc3)                // inc rbx
+	a.emit(0x49, 0xff, 0xcb)                // dec r11
+	a.jmp("rl_loop")
+	a.label("rl_done")
+	a.emit(0xc6, 0x03, 0x00) // mov byte [rbx], 0
+	a.leaBss(0x35, inBufOff) // lea rsi, [rip + inBuf]
+	a.emit(0xc3)
+}
+
+func emitTakeIntHelper(a *asm, inBufOff int) {
+	a.label("fn_take_int")
+	a.call("fn_read_line")
+	// rsi points to inBuf
+	// skip spaces/tabs
+	a.label("ti_skip_ws")
+	a.emit(0x0f, 0xb6, 0x0e) // movzx ecx, byte [rsi]
+	a.emit(0x83, 0xf9, 0x20) // cmp ecx, ' '
+	a.jcc(0x84, "ti_next_ws")
+	a.emit(0x83, 0xf9, 0x09) // cmp ecx, '\t'
+	a.jcc(0x85, "ti_sign")
+	a.label("ti_next_ws")
+	a.emit(0x48, 0xff, 0xc6) // inc rsi
+	a.jmp("ti_skip_ws")
+
+	a.label("ti_sign")
+	// xor r8d, r8d (neg = 0)
+	a.emit(0x45, 0x31, 0xc0)
+	a.emit(0x83, 0xf9, 0x2d) // cmp ecx, '-'
+	a.jcc(0x85, "ti_check_plus")
+	a.emit(0x41, 0xb8, 0x01, 0, 0, 0) // mov r8d, 1
+	a.emit(0x48, 0xff, 0xc6)          // inc rsi
+	a.jmp("ti_digits_init")
+	a.label("ti_check_plus")
+	a.emit(0x83, 0xf9, 0x2b) // cmp ecx, '+'
+	a.jcc(0x85, "ti_digits_init")
+	a.emit(0x48, 0xff, 0xc6) // inc rsi
+
+	a.label("ti_digits_init")
+	a.emit(0x48, 0x31, 0xc0) // xor rax, rax
+	a.label("ti_digit_loop")
+	a.emit(0x0f, 0xb6, 0x0e)       // movzx ecx, byte [rsi]
+	a.emit(0x83, 0xe9, 0x30)       // sub ecx, '0'
+	a.emit(0x83, 0xf9, 0x09)       // cmp ecx, 9
+	a.jcc(0x87, "ti_done")         // ja
+	a.emit(0x48, 0x6b, 0xc0, 0x0a) // imul rax, rax, 10
+	a.emit(0x48, 0x01, 0xc8)       // add rax, rcx
+	a.emit(0x48, 0xff, 0xc6)       // inc rsi
+	a.jmp("ti_digit_loop")
+
+	a.label("ti_done")
+	a.emit(0x45, 0x85, 0xc0) // test r8d, r8d
+	a.jcc(0x84, "ti_ret")
+	a.emit(0x48, 0xf7, 0xd8) // neg rax
+	a.label("ti_ret")
+	a.emit(0xc3)
+}
+
+func emitTakeFloatHelper(a *asm, inBufOff int) {
+	signMaskOff := a.addRodataU64(0x8000000000000000)
+
+	a.label("fn_take_float")
+	a.call("fn_read_line")
+	// skip spaces/tabs
+	a.label("tf_skip_ws")
+	a.emit(0x0f, 0xb6, 0x0e)
+	a.emit(0x83, 0xf9, 0x20)
+	a.jcc(0x84, "tf_next_ws")
+	a.emit(0x83, 0xf9, 0x09)
+	a.jcc(0x85, "tf_sign")
+	a.label("tf_next_ws")
+	a.emit(0x48, 0xff, 0xc6)
+	a.jmp("tf_skip_ws")
+
+	a.label("tf_sign")
+	a.emit(0x45, 0x31, 0xc0) // xor r8d, r8d (neg = 0)
+	a.emit(0x83, 0xf9, 0x2d) // '-'
+	a.jcc(0x85, "tf_check_plus")
+	a.emit(0x41, 0xb8, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xff, 0xc6)
+	a.jmp("tf_int_init")
+	a.label("tf_check_plus")
+	a.emit(0x83, 0xf9, 0x2b) // '+'
+	a.jcc(0x85, "tf_int_init")
+	a.emit(0x48, 0xff, 0xc6)
+
+	a.label("tf_int_init")
+	a.emit(0x48, 0x31, 0xc0) // xor rax, rax (int part)
+	a.label("tf_int_loop")
+	a.emit(0x0f, 0xb6, 0x0e)
+	a.emit(0x83, 0xe9, 0x30)
+	a.emit(0x83, 0xf9, 0x09)
+	a.jcc(0x87, "tf_check_dot")
+	a.emit(0x48, 0x6b, 0xc0, 0x0a)
+	a.emit(0x48, 0x01, 0xc8)
+	a.emit(0x48, 0xff, 0xc6)
+	a.jmp("tf_int_loop")
+
+	a.label("tf_check_dot")
+	// r9 = frac (0), r10 = div (1)
+	a.emit(0x45, 0x31, 0xc9)                   // xor r9d, r9d
+	a.emit(0x41, 0xba, 0x01, 0x00, 0x00, 0x00) // mov r10d, 1
+	a.emit(0x80, 0x3e, 0x2e)                   // cmp byte [rsi], '.'
+	a.jcc(0x85, "tf_combine")
+	a.emit(0x48, 0xff, 0xc6) // inc rsi
+
+	a.label("tf_frac_loop")
+	a.emit(0x0f, 0xb6, 0x0e)
+	a.emit(0x83, 0xe9, 0x30)
+	a.emit(0x83, 0xf9, 0x09)
+	a.jcc(0x87, "tf_combine")
+	a.emit(0x4d, 0x6b, 0xc9, 0x0a) // imul r9, r9, 10
+	a.emit(0x49, 0x01, 0xc9)       // add r9, rcx
+	a.emit(0x4d, 0x6b, 0xd2, 0x0a) // imul r10, r10, 10
+	a.emit(0x48, 0xff, 0xc6)       // inc rsi
+	a.jmp("tf_frac_loop")
+
+	a.label("tf_combine")
+	// xmm0 = float64(rax)
+	a.emit(0xf2, 0x48, 0x0f, 0x2a, 0xc0) // cvtsi2sd xmm0, rax
+	// xmm1 = float64(r9)
+	a.emit(0xf2, 0x49, 0x0f, 0x2a, 0xc9) // cvtsi2sd xmm1, r9
+	// xmm2 = float64(r10)
+	a.emit(0xf2, 0x49, 0x0f, 0x2a, 0xd2) // cvtsi2sd xmm2, r10
+	// divsd xmm1, xmm2 -> f2 0f 5e ca
+	a.emit(0xf2, 0x0f, 0x5e, 0xca)
+	// addsd xmm0, xmm1 -> f2 0f 58 c1
+	a.emit(0xf2, 0x0f, 0x58, 0xc1)
+
+	a.emit(0x45, 0x85, 0xc0) // test r8d, r8d
+	a.jcc(0x84, "tf_ret")
+	a.emit(0x66, 0x0f, 0x57, 0x05) // xorpd xmm0, [rip + signMaskOff]
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 0,
+		offset:     signMaskOff,
+	})
+	a.label("tf_ret")
+	a.emit(0xc3)
 }

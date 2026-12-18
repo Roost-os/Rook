@@ -37,6 +37,7 @@ const (
 	TokenInt
 	TokenFloat
 	TokenString
+	TokenSingleString
 	TokenNewline
 )
 
@@ -127,6 +128,64 @@ func Lex(src string) ([]Token, error) {
 			})
 			i++
 			col++
+			continue
+		}
+
+		if ch == '\'' {
+			startCol := col
+			startLine := line
+			i++
+			col++
+			var sb strings.Builder
+			closed := false
+			for i < len(src) {
+				c := src[i]
+				if c == '\'' {
+					i++
+					col++
+					closed = true
+					break
+				}
+				if c == '\n' {
+					return nil, fmt.Errorf("line %d:%d: unterminated single-quoted string", startLine, startCol)
+				}
+				if c == '\\' {
+					i++
+					col++
+					if i >= len(src) {
+						return nil, fmt.Errorf("line %d:%d: unterminated escape sequence", startLine, startCol)
+					}
+					esc := src[i]
+					switch esc {
+					case 'n':
+						sb.WriteByte('\n')
+					case 't':
+						sb.WriteByte('\t')
+					case '\\':
+						sb.WriteByte('\\')
+					case '\'':
+						sb.WriteByte('\'')
+					default:
+						sb.WriteByte('\\')
+						sb.WriteByte(esc)
+					}
+					i++
+					col++
+					continue
+				}
+				sb.WriteByte(c)
+				i++
+				col++
+			}
+			if !closed {
+				return nil, fmt.Errorf("line %d:%d: unterminated single-quoted string", startLine, startCol)
+			}
+			tokens = append(tokens, Token{
+				Type:    TokenSingleString,
+				Literal: sb.String(),
+				Line:    startLine,
+				Col:     startCol,
+			})
 			continue
 		}
 

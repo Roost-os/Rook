@@ -70,3 +70,16 @@ func TestLexUnterminatedString(t *testing.T) {
 		t.Fatal("expected error for unterminated string, got nil")
 	}
 }
+
+func TestLexSingleQuotedString(t *testing.T) {
+	tokens, err := Lex("run: 'ls -la'\ntake : 'run()'\n")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tokens[2].Type != TokenSingleString || tokens[2].Literal != "ls -la" {
+		t.Fatalf("expected single string 'ls -la', got %#v", tokens[2])
+	}
+	if tokens[6].Type != TokenSingleString || tokens[6].Literal != "run()" {
+		t.Fatalf("expected single string 'run()', got %#v", tokens[6])
+	}
+}

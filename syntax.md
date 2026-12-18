@@ -7,6 +7,10 @@ This document covers the syntax and CLI commands currently implemented in Rook.
 - `rook fly <file.rk> [-o <output>] [--ir]`
   - Compiles `<file.rk>` into a standalone `x86_64` Linux ELF64 executable (`./<file>` by default, or `<output>` when `-o` is given).
   - `--ir` prints the lowered Intermediate Representation before generating machine code.
+- `rook run <file.rk> [--ir]`
+  - Compiles `<file.rk>` to a temporary binary, runs it, and removes the temporary binary automatically.
+- `rook check <file.rk>`
+  - Checks syntax, includes, and variable types without writing a binary.
 - `rook --version` (or `rook -v`, `rook version`)
   - Prints the installed Rook compiler version.
 

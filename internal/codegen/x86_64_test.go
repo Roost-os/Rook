@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -137,5 +138,71 @@ do {
 	want := "0\n0.0\n7\n2.5\n0\n1\n2\n2\n1\n2\n1\n5\n"
 	if got != want {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}
+
+func TestIncludeLetSetAndLoop(t *testing.T) {
+	dir := t.TempDir()
+	modsDir := filepath.Join(dir, "mods")
+	if err := os.MkdirAll(modsDir, 0755); err != nil {
+		t.Fatalf("mkdir failed: %v", err)
+	}
+
+	// File in modsDir with its own local variable `x`
+	aFile := filepath.Join(modsDir, "a.rk")
+	if err := os.WriteFile(aFile, []byte("int x = 11\nshow: x\n"), 0644); err != nil {
+		t.Fatalf("write a.rk failed: %v", err)
+	}
+	bFile := filepath.Join(modsDir, "hello.rk")
+	if err := os.WriteFile(bFile, []byte("show: \"from hello\"\n"), 0644); err != nil {
+		t.Fatalf("write hello.rk failed: %v", err)
+	}
+
+	mainSrc := `
+int x = 99
+let(hello) {
+    include { path=` + bFile + ` }
+}
+let(mods) {
+    include { path=` + modsDir + ` }
+}
+set { a = let.hello }
+set { b = let.mods|a.rk }
+set { all = let.mods }
+
+loop(2) {
+    a
+}
+b
+all
+show: x
+`
+	tokens, err := lexer.Lex(mainSrc)
+	if err != nil {
+		t.Fatalf("lex error: %v", err)
+	}
+	prog, err := parser.Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse error: %v", err)
+	}
+	mod, err := ir.LowerWithDir(prog, dir)
+	if err != nil {
+		t.Fatalf("ir error: %v", err)
+	}
+	payload, bssSize, err := CompileX86_64(mod)
+	if err != nil {
+		t.Fatalf("codegen error: %v", err)
+	}
+	binPath := filepath.Join(dir, "app")
+	if err := elf.WriteExecutable(binPath, payload, bssSize); err != nil {
+		t.Fatalf("write elf error: %v", err)
+	}
+	out, err := exec.Command(binPath).CombinedOutput()
+	if err != nil {
+		t.Fatalf("run error: %v (output: %q)", err, string(out))
+	}
+	want := "from hello\nfrom hello\n11\n11\nfrom hello\n99\n"
+	if string(out) != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", string(out), want)
 	}
 }

@@ -30,6 +30,9 @@ const (
 	TokenRBrace
 	TokenComma
 	TokenSemicolon
+	TokenDot
+	TokenPipe
+	TokenSlash
 	TokenInt
 	TokenFloat
 	TokenString
@@ -324,6 +327,27 @@ func Lex(src string) ([]Token, error) {
 
 		if ch == ';' {
 			tokens = append(tokens, Token{Type: TokenSemicolon, Literal: ";", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '.' {
+			tokens = append(tokens, Token{Type: TokenDot, Literal: ".", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '|' {
+			tokens = append(tokens, Token{Type: TokenPipe, Literal: "|", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '/' {
+			tokens = append(tokens, Token{Type: TokenSlash, Literal: "/", Line: line, Col: col})
 			i++
 			col++
 			continue

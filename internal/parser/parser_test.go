@@ -132,3 +132,42 @@ do {
 		t.Fatalf("got %d statements, want 5", len(prog.Statements))
 	}
 }
+
+func TestParseIncludeLetSet(t *testing.T) {
+	src := `
+let(hello) {
+    include {
+        path=/home/cachy/rook/hello.rk
+        "/home/cachy/rook/other.rk"
+    }
+}
+let(mods) {
+    include { path=/home/cachy/rook }
+}
+set { a = let.hello }
+set { b = let.mods|hello.rk }
+loop(5) {
+    a
+    b
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 5 {
+		t.Fatalf("got %d statements, want 5", len(prog.Statements))
+	}
+	let0 := prog.Statements[0].(LetStmt)
+	if let0.Name != "hello" || len(let0.Includes[0].Paths) != 2 {
+		t.Fatalf("unexpected let0: %#v", let0)
+	}
+	set1 := prog.Statements[3].(SetStmt)
+	if set1.VarName != "b" || set1.LetName != "mods" || set1.FileName != "hello.rk" {
+		t.Fatalf("unexpected set1: %#v", set1)
+	}
+}

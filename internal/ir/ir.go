@@ -2,8 +2,12 @@ package ir
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
 	"strings"
 
+	"github.com/TattvaOrg/Rook/internal/lexer"
 	"github.com/TattvaOrg/Rook/internal/parser"
 )
 
@@ -58,15 +62,26 @@ type Module struct {
 	NumSlots int
 }
 
+type includedFile struct {
+	name string
+	abs  string
+	dir  string
+	prog *parser.Program
+}
+
 type lowerer struct {
 	mod      *Module
 	vars     map[string]varSym
-	labelSeq int
+	lets     map[string][]includedFile
+	aliases  map[string][]includedFile
+	baseDir  string
+	labelSeq *int
+	visiting map[string]bool
 }
 
 func (l *lowerer) newLabel(prefix string) string {
-	l.labelSeq++
-	return fmt.Sprintf("L_%s_%d", prefix, l.labelSeq)
+	*l.labelSeq++
+	return fmt.Sprintf("L_%s_%d", prefix, *l.labelSeq)
 }
 
 func (l *lowerer) allocTempSlot() int {
@@ -376,6 +391,56 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				},
 			)
 
+		case parser.IncludeStmt:
+			files, err := l.loadIncludes([]parser.IncludeStmt{s})
+			if err != nil {
+				return err
+			}
+			for _, f := range files {
+				if err := l.runIncluded(f); err != nil {
+					return err
+				}
+			}
+
+		case parser.LetStmt:
+			files, err := l.loadIncludes(s.Includes)
+			if err != nil {
+				return err
+			}
+			l.lets[s.Name] = files
+
+		case parser.SetStmt:
+			files, ok := l.lets[s.LetName]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undefined let binding %q", s.Line, s.Col, s.LetName)
+			}
+			if s.FileName == "" {
+				l.aliases[s.VarName] = files
+				continue
+			}
+			var matched []includedFile
+			for _, f := range files {
+				if f.name == s.FileName {
+					matched = append(matched, f)
+					break
+				}
+			}
+			if len(matched) == 0 {
+				return fmt.Errorf("line %d:%d: file %q not found in let.%s", s.Line, s.Col, s.FileName, s.LetName)
+			}
+			l.aliases[s.VarName] = matched
+
+		case parser.CallStmt:
+			files, ok := l.aliases[s.Name]
+			if !ok {
+				return fmt.Errorf("line %d:%d: unknown statement or binding %q", s.Line, s.Col, s.Name)
+			}
+			for _, f := range files {
+				if err := l.runIncluded(f); err != nil {
+					return err
+				}
+			}
+
 		default:
 			return fmt.Errorf("unsupported AST statement %T", stmt)
 		}
@@ -383,11 +448,120 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 	return nil
 }
 
-// Lower converts a parsed AST into a flat IR module.
+func (l *lowerer) resolvePath(raw string) string {
+	if filepath.IsAbs(raw) {
+		return raw
+	}
+	joined := filepath.Join(l.baseDir, raw)
+	if _, err := os.Stat(joined); err == nil {
+		return joined
+	}
+	return raw
+}
+
+func (l *lowerer) loadFile(path string, line, col int) (includedFile, error) {
+	abs, err := filepath.Abs(path)
+	if err != nil {
+		abs = path
+	}
+	if l.visiting[abs] {
+		return includedFile{}, fmt.Errorf("line %d:%d: circular include detected for %q", line, col, path)
+	}
+	srcBytes, err := os.ReadFile(abs)
+	if err != nil {
+		return includedFile{}, fmt.Errorf("line %d:%d: failed to read %q: %v", line, col, path, err)
+	}
+	tokens, err := lexer.Lex(string(srcBytes))
+	if err != nil {
+		return includedFile{}, fmt.Errorf("%s: %v", abs, err)
+	}
+	prog, err := parser.Parse(tokens)
+	if err != nil {
+		return includedFile{}, fmt.Errorf("%s: %v", abs, err)
+	}
+	return includedFile{
+		name: filepath.Base(abs),
+		abs:  abs,
+		dir:  filepath.Dir(abs),
+		prog: prog,
+	}, nil
+}
+
+func (l *lowerer) loadIncludes(includes []parser.IncludeStmt) ([]includedFile, error) {
+	var out []includedFile
+	for _, inc := range includes {
+		for _, raw := range inc.Paths {
+			resolved := l.resolvePath(raw)
+			info, err := os.Stat(resolved)
+			if err != nil {
+				return nil, fmt.Errorf("line %d:%d: cannot access include path %q: %v", inc.Line, inc.Col, raw, err)
+			}
+			if !info.IsDir() {
+				f, err := l.loadFile(resolved, inc.Line, inc.Col)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, f)
+				continue
+			}
+
+			entries, err := os.ReadDir(resolved)
+			if err != nil {
+				return nil, fmt.Errorf("line %d:%d: cannot read directory %q: %v", inc.Line, inc.Col, raw, err)
+			}
+			var names []string
+			for _, e := range entries {
+				if !e.IsDir() && strings.HasSuffix(e.Name(), ".rk") {
+					names = append(names, e.Name())
+				}
+			}
+			sort.Strings(names)
+			for _, name := range names {
+				f, err := l.loadFile(filepath.Join(resolved, name), inc.Line, inc.Col)
+				if err != nil {
+					return nil, err
+				}
+				out = append(out, f)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (l *lowerer) runIncluded(f includedFile) error {
+	l.visiting[f.abs] = true
+	defer delete(l.visiting, f.abs)
+
+	// Included files run with their own isolated variable scope.
+	child := &lowerer{
+		mod:      l.mod,
+		vars:     make(map[string]varSym),
+		lets:     make(map[string][]includedFile),
+		aliases:  make(map[string][]includedFile),
+		baseDir:  f.dir,
+		labelSeq: l.labelSeq,
+		visiting: l.visiting,
+	}
+	return child.lowerStmts(f.prog.Statements)
+}
+
+// Lower converts a parsed AST into a flat IR module using "." as baseDir.
 func Lower(prog *parser.Program) (*Module, error) {
+	return LowerWithDir(prog, ".")
+}
+
+// LowerWithDir converts a parsed AST into a flat IR module, resolving relative
+// include paths against baseDir.
+func LowerWithDir(prog *parser.Program, baseDir string) (*Module, error) {
+	seq := 0
 	l := &lowerer{
-		mod:  &Module{},
-		vars: make(map[string]varSym),
+		mod:      &Module{},
+		vars:     make(map[string]varSym),
+		lets:     make(map[string][]includedFile),
+		aliases:  make(map[string][]includedFile),
+		baseDir:  baseDir,
+		labelSeq: &seq,
+		visiting: make(map[string]bool),
 	}
 	if err := l.lowerStmts(prog.Statements); err != nil {
 		return nil, err

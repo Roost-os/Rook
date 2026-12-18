@@ -102,10 +102,10 @@ func runFly(args []string) error {
 		fmt.Print(ir.Format(mod))
 	}
 
-	payload, err := codegen.CompileX86_64(mod)
+	payload, bssSize, err := codegen.CompileX86_64(mod)
 	if err != nil {
 		return err
 	}
 
-	return elf.WriteExecutable(outputPath, payload)
+	return elf.WriteExecutable(outputPath, payload, bssSize)
 }

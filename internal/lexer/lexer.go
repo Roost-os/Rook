@@ -13,6 +13,10 @@ const (
 	TokenEOF TokenType = iota
 	TokenIdent
 	TokenColon
+	TokenEqual
+	TokenMinus
+	TokenInt
+	TokenFloat
 	TokenString
 	TokenNewline
 )
@@ -159,6 +163,60 @@ func Lex(src string) ([]Token, error) {
 				Type:    TokenString,
 				Literal: sb.String(),
 				Line:    startLine,
+				Col:     startCol,
+			})
+			continue
+		}
+
+		if ch == '=' {
+			tokens = append(tokens, Token{
+				Type:    TokenEqual,
+				Literal: "=",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '-' {
+			tokens = append(tokens, Token{
+				Type:    TokenMinus,
+				Literal: "-",
+				Line:    line,
+				Col:     col,
+			})
+			i++
+			col++
+			continue
+		}
+
+		if unicode.IsDigit(rune(ch)) {
+			start := i
+			startCol := col
+			isFloat := false
+			for i < len(src) && unicode.IsDigit(rune(src[i])) {
+				i++
+				col++
+			}
+			if i < len(src) && src[i] == '.' && i+1 < len(src) && unicode.IsDigit(rune(src[i+1])) {
+				isFloat = true
+				i++
+				col++
+				for i < len(src) && unicode.IsDigit(rune(src[i])) {
+					i++
+					col++
+				}
+			}
+			tokType := TokenInt
+			if isFloat {
+				tokType = TokenFloat
+			}
+			tokens = append(tokens, Token{
+				Type:    tokType,
+				Literal: src[start:i],
+				Line:    line,
 				Col:     startCol,
 			})
 			continue

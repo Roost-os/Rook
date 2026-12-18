@@ -179,11 +179,16 @@ set { a = let.hello }
 set { b = let.mods|hello.rk }
 
 // Bind all .rk files from a folder let
-set { all = let.mods }
+set { all = let.mods|* }
 
+// Run `a` 5 times inside a loop
 loop(5) {
     a
 }
+
+// Run `b` once (executes hello.rk)
 b
+
+// Run `all` once (executes every .rk file in mods)
 all
 ```

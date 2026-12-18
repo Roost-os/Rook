@@ -146,6 +146,7 @@ let(mods) {
 }
 set { a = let.hello }
 set { b = let.mods|hello.rk }
+set { all = let.mods|* }
 loop(5) {
     a
     b
@@ -159,8 +160,8 @@ loop(5) {
 	if err != nil {
 		t.Fatalf("parse failed: %v", err)
 	}
-	if len(prog.Statements) != 5 {
-		t.Fatalf("got %d statements, want 5", len(prog.Statements))
+	if len(prog.Statements) != 6 {
+		t.Fatalf("got %d statements, want 6", len(prog.Statements))
 	}
 	let0 := prog.Statements[0].(LetStmt)
 	if let0.Name != "hello" || len(let0.Includes[0].Paths) != 2 {
@@ -169,5 +170,9 @@ loop(5) {
 	set1 := prog.Statements[3].(SetStmt)
 	if set1.VarName != "b" || set1.LetName != "mods" || set1.FileName != "hello.rk" {
 		t.Fatalf("unexpected set1: %#v", set1)
+	}
+	set2 := prog.Statements[4].(SetStmt)
+	if set2.VarName != "all" || set2.LetName != "mods" || set2.FileName != "*" {
+		t.Fatalf("unexpected set2: %#v", set2)
 	}
 }

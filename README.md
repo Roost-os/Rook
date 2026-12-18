@@ -1,6 +1,6 @@
 # Rook
 
-A lightweight, binary-first OS-handler language for Linux.
+A lightweight, binary-first OS-handler programming language for Linux (Roost OS).
 
 ## Install
 

@@ -241,9 +241,11 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	slotsBytes := mod.NumSlots * 8
 	outBufOff := slotsBytes
 	inBufOff := outBufOff + 64
-	bssSize := uint64(inBufOff + 128)
+	envpOff := inBufOff + 128
+	runArgvOff := envpOff + 8
+	bssSize := uint64(runArgvOff + 32)
 
-	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat bool
+	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat, needRun bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -255,7 +257,18 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeInt = true
 		case ir.OpTakeFloat:
 			needTakeFloat = true
+		case ir.OpRun:
+			needRun = true
 		}
+	}
+
+	if needRun {
+		// Save envp pointer from Linux _start stack: envp = rsp + argc*8 + 16
+		// mov rcx, [rsp] -> 48 8b 0c 24
+		a.emit(0x48, 0x8b, 0x0c, 0x24)
+		// lea rax, [rsp + rcx*8 + 16] -> 48 8d 44 cc 10
+		a.emit(0x48, 0x8d, 0x44, 0xcc, 0x10)
+		a.movBssFromRax(envpOff)
 	}
 
 	for _, instr := range mod.Instrs {
@@ -277,6 +290,13 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emitU32(uint32(len(textBytes)))
 			// syscall
 			a.emit(0x0f, 0x05)
+
+		case ir.OpRun:
+			cmdBytes := append([]byte(instr.Text), 0)
+			cmdOff := a.addRodata(cmdBytes)
+			// lea rax, [rip + cmdOff]
+			a.leaRodata(0x05, cmdOff)
+			a.call("fn_run_cmd")
 
 		case ir.OpStoreInt:
 			// mov rax, imm64
@@ -374,6 +394,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needTakeFloat {
 		emitTakeFloatHelper(a, inBufOff)
+	}
+	if needRun {
+		emitRunCmdHelper(a, envpOff, runArgvOff)
 	}
 
 	codeLen := len(a.code)
@@ -776,5 +799,59 @@ func emitTakeFloatHelper(a *asm, inBufOff int) {
 		offset:     signMaskOff,
 	})
 	a.label("tf_ret")
+	a.emit(0xc3)
+}
+
+func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int) {
+	shOff := a.addRodata([]byte("/bin/sh\x00"))
+	dashCOff := a.addRodata([]byte("-c\x00"))
+
+	a.label("fn_run_cmd")
+	// Build argv = {"/bin/sh", "-c", cmd, NULL} in .bss
+	a.leaBss(0x1d, runArgvOff)                 // lea rbx, [rip + runArgvOff]
+	a.leaRodata(0x0d, shOff)                   // lea rcx, [rip + shOff]
+	a.emit(0x48, 0x89, 0x0b)                   // mov [rbx], rcx
+	a.leaRodata(0x0d, dashCOff)                // lea rcx, [rip + dashCOff]
+	a.emit(0x48, 0x89, 0x4b, 0x08)             // mov [rbx + 8], rcx
+	a.emit(0x48, 0x89, 0x43, 0x10)             // mov [rbx + 16], rax
+	a.emit(0x48, 0xc7, 0x43, 0x18, 0, 0, 0, 0) // mov qword [rbx + 24], 0
+
+	// sys_fork (57)
+	a.emit(0x48, 0xc7, 0xc0, 0x39, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0x85, 0xc0) // test rax, rax
+	a.jcc(0x84, "rc_child")  // jz rc_child
+	a.jcc(0x8c, "rc_done")   // jl rc_done
+
+	// Parent: sys_wait4(pid, NULL, 0, NULL) (61)
+	a.emit(0x48, 0x89, 0xc7)                // mov rdi, rax
+	a.emit(0x31, 0xf6)                      // xor esi, esi
+	a.emit(0x31, 0xd2)                      // xor edx, edx
+	a.emit(0x45, 0x31, 0xd2)                // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x3d, 0, 0, 0) // mov rax, 61
+	a.emit(0x0f, 0x05)                      // syscall
+	a.emit(0xc3)                            // ret
+
+	a.label("rc_child")
+	a.leaRodata(0x3d, shOff)   // lea rdi, [rip + shOff]
+	a.leaBss(0x35, runArgvOff) // lea rsi, [rip + runArgvOff]
+	// mov rdx, [rip + envpOff] -> 48 8b 15 <disp32>
+	a.emit(0x48, 0x8b, 0x15)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     envpOff,
+	})
+	a.emit(0x48, 0xc7, 0xc0, 0x3b, 0, 0, 0) // mov rax, 59 (sys_execve)
+	a.emit(0x0f, 0x05)                      // syscall
+	// If execve fails, exit(127)
+	a.emit(0x48, 0xc7, 0xc0, 0x3c, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x7f, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	a.label("rc_done")
 	a.emit(0xc3)
 }

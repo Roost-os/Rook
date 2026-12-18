@@ -58,6 +58,15 @@ type ShowStmt struct {
 
 func (ShowStmt) stmtNode() {}
 
+// RunStmt represents `run: "command"`.
+type RunStmt struct {
+	Cmd  string
+	Line int
+	Col  int
+}
+
+func (RunStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10` or `float b = 10.10`.
 type DeclStmt struct {
 	Type     VarType
@@ -376,6 +385,20 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, err
 		}
 		return stmt, nil
+
+	case "run":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'run'", tok.Line, tok.Col)
+		}
+		p.next()
+		arg := p.next()
+		if arg.Type != lexer.TokenString {
+			return nil, fmt.Errorf("line %d:%d: expected command string after 'run:', got %q", arg.Line, arg.Col, arg.Literal)
+		}
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 
 	case "take":
 		if p.peek().Type != lexer.TokenColon {

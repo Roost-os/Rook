@@ -16,6 +16,7 @@ type OpKind int
 
 const (
 	OpPrint OpKind = iota
+	OpRun
 	OpStoreInt
 	OpStoreFloat
 	OpAssignInt
@@ -191,6 +192,12 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			} else {
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintFloat, Slot: sym.slot})
 			}
+
+		case parser.RunStmt:
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:   OpRun,
+				Text: s.Cmd,
+			})
 
 		case parser.TakeStmt:
 			sym, ok := l.vars[s.VarName]
@@ -623,6 +630,8 @@ func Format(mod *Module) string {
 		switch instr.Op {
 		case OpPrint:
 			fmt.Fprintf(&sb, "%04d: PRINT %q\n", i, instr.Text)
+		case OpRun:
+			fmt.Fprintf(&sb, "%04d: RUN %q\n", i, instr.Text)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

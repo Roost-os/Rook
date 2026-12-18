@@ -1,7 +1,8 @@
 # Rook
 
-- A lightweight, binary-first OS-handler programming language for Linux (Roost OS).
-
+- A lightweight, binary-first OS-handler programming language for Linux (`Roost OS`).
+- solo binary compiler under `3mb` for whole languge.
+- 
 ## Install
 
 ```sh

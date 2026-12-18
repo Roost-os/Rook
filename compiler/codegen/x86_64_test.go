@@ -259,3 +259,24 @@ loop(2) {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestFuncCliDirectAndLoopAlias(t *testing.T) {
+	src := `
+func cli {
+    take: 'run()'
+    run()
+}
+
+cli()
+take: cli()
+take: a.cli()
+loop(2) {
+    a
+}
+`
+	got := compileAndRun(t, src, "echo direct\necho via-take\necho repeated\n")
+	want := "direct\nvia-take\nrepeated\nrepeated\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

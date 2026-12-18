@@ -193,6 +193,26 @@ type IncludeStmt struct {
 
 func (IncludeStmt) stmtNode() {}
 
+// FuncStmt represents `func name { ... }` or `func name() { ... }`.
+type FuncStmt struct {
+	Name string
+	Body []Stmt
+	Line int
+	Col  int
+}
+
+func (FuncStmt) stmtNode() {}
+
+// TakeCallStmt represents `take: cli()` or `take: a.cli()`.
+type TakeCallStmt struct {
+	Alias    string
+	FuncName string
+	Line     int
+	Col      int
+}
+
+func (TakeCallStmt) stmtNode() {}
+
 // LetStmt represents `let(name) { include { ... } }`.
 type LetStmt struct {
 	Name     string
@@ -251,7 +271,7 @@ func (p *parser) skipNewlines() {
 
 func (p *parser) expectEndOfStmt() error {
 	tok := p.peek()
-	if tok.Type != lexer.TokenNewline && tok.Type != lexer.TokenEOF && tok.Type != lexer.TokenRBrace {
+	if tok.Type != lexer.TokenNewline && tok.Type != lexer.TokenEOF && tok.Type != lexer.TokenRBrace && tok.Type != lexer.TokenIdent {
 		return fmt.Errorf("line %d:%d: unexpected token %q after statement", tok.Line, tok.Col, tok.Literal)
 	}
 	return nil
@@ -456,6 +476,36 @@ func (p *parser) parseStmt() (Stmt, error) {
 		if arg.Type != lexer.TokenIdent {
 			return nil, fmt.Errorf("line %d:%d: expected variable name or 'run()' after 'take:'", arg.Line, arg.Col)
 		}
+		if p.peek().Type == lexer.TokenLParen {
+			p.next()
+			rp := p.next()
+			if rp.Type != lexer.TokenRParen {
+				return nil, fmt.Errorf("line %d:%d: expected ')' after %q, got %q", rp.Line, rp.Col, arg.Literal, rp.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return TakeCallStmt{FuncName: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
+		}
+		if p.peek().Type == lexer.TokenDot {
+			p.next()
+			fnTok := p.next()
+			if fnTok.Type != lexer.TokenIdent {
+				return nil, fmt.Errorf("line %d:%d: expected function name after '%s.'", fnTok.Line, fnTok.Col, arg.Literal)
+			}
+			lp := p.next()
+			if lp.Type != lexer.TokenLParen {
+				return nil, fmt.Errorf("line %d:%d: expected '(' after '%s.%s'", lp.Line, lp.Col, arg.Literal, fnTok.Literal)
+			}
+			rp := p.next()
+			if rp.Type != lexer.TokenRParen {
+				return nil, fmt.Errorf("line %d:%d: expected ')' after '%s.%s(', got %q", rp.Line, rp.Col, arg.Literal, fnTok.Literal, rp.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return TakeCallStmt{Alias: arg.Literal, FuncName: fnTok.Literal, Line: tok.Line, Col: tok.Col}, nil
+		}
 		if err := p.expectEndOfStmt(); err != nil {
 			return nil, err
 		}
@@ -587,6 +637,24 @@ func (p *parser) parseStmt() (Stmt, error) {
 	case "set":
 		return p.parseSet(tok)
 
+	case "func":
+		nameTok := p.next()
+		if nameTok.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected function name after 'func'", tok.Line, tok.Col)
+		}
+		if p.peek().Type == lexer.TokenLParen {
+			p.next()
+			rp := p.next()
+			if rp.Type != lexer.TokenRParen {
+				return nil, fmt.Errorf("line %d:%d: expected ')' after 'func %s(', got %q", rp.Line, rp.Col, nameTok.Literal, rp.Literal)
+			}
+		}
+		body, err := p.parseBraceBlock()
+		if err != nil {
+			return nil, err
+		}
+		return FuncStmt{Name: nameTok.Literal, Body: body, Line: tok.Line, Col: tok.Col}, nil
+
 	default:
 		if stmt, ok, err := p.parseAssignOrInc(tok); ok || err != nil {
 			if err != nil {
@@ -596,6 +664,17 @@ func (p *parser) parseStmt() (Stmt, error) {
 				return nil, err
 			}
 			return stmt, nil
+		}
+		if p.peek().Type == lexer.TokenLParen {
+			p.next()
+			rp := p.next()
+			if rp.Type != lexer.TokenRParen {
+				return nil, fmt.Errorf("line %d:%d: expected ')' after '%s(', got %q", rp.Line, rp.Col, tok.Literal, rp.Literal)
+			}
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return CallStmt{Name: tok.Literal, Line: tok.Line, Col: tok.Col}, nil
 		}
 		if err := p.expectEndOfStmt(); err != nil {
 			return nil, fmt.Errorf("line %d:%d: unknown handler or keyword %q", tok.Line, tok.Col, tok.Literal)

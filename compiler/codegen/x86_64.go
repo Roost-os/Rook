@@ -244,7 +244,11 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envpOff := inBufOff + 128
 	runArgvOff := envpOff + 8
 	cmdBufOff := runArgvOff + 32
-	bssSize := uint64(cmdBufOff + 256)
+	numCmdBufs := mod.NumCmdBufs
+	if numCmdBufs < 1 {
+		numCmdBufs = 1
+	}
+	bssSize := uint64(cmdBufOff + numCmdBufs*256)
 
 	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat, needRun, needTakeRun bool
 	for _, instr := range mod.Instrs {
@@ -302,13 +306,13 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.call("fn_run_cmd")
 
 		case ir.OpRunDynamic:
-			a.leaBss(0x05, cmdBufOff) // lea rax, [rip + cmdBufOff]
-			a.emit(0x80, 0x38, 0x00)  // cmp byte [rax], 0
-			a.emit(0x74, 0x05)        // je +5 (skip 5-byte call)
+			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + cmdBuf]
+			a.emit(0x80, 0x38, 0x00)                   // cmp byte [rax], 0
+			a.emit(0x74, 0x05)                         // je +5 (skip 5-byte call)
 			a.call("fn_run_cmd")
 
 		case ir.OpTakeRun:
-			a.leaBss(0x1d, cmdBufOff) // lea rbx, [rip + cmdBufOff]
+			a.leaBss(0x1d, cmdBufOff+instr.CmdBuf*256) // lea rbx, [rip + cmdBuf]
 			a.emit(0x49, 0xc7, 0xc3, 0xff, 0, 0, 0)
 			a.call("fn_read_line_into")
 

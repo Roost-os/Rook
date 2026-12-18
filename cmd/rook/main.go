@@ -98,7 +98,7 @@ func runFly(args []string) error {
 		return err
 	}
 
-	mod, err := ir.Lower(prog)
+	mod, err := ir.LowerWithDir(prog, filepath.Dir(inputPath))
 	if err != nil {
 		return err
 	}

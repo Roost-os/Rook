@@ -3,6 +3,7 @@ package parser
 import (
 	"fmt"
 	"strconv"
+	"strings"
 
 	"github.com/TattvaOrg/Rook/internal/lexer"
 )
@@ -141,6 +142,45 @@ type DoWhileStmt struct {
 }
 
 func (DoWhileStmt) stmtNode() {}
+
+// IncludeStmt represents `include { path=... }`.
+type IncludeStmt struct {
+	Paths []string
+	Line  int
+	Col   int
+}
+
+func (IncludeStmt) stmtNode() {}
+
+// LetStmt represents `let(name) { include { ... } }`.
+type LetStmt struct {
+	Name     string
+	Includes []IncludeStmt
+	Line     int
+	Col      int
+}
+
+func (LetStmt) stmtNode() {}
+
+// SetStmt represents `set { a = let.hello }` or `set { a = let.mods|hello.rk }`.
+type SetStmt struct {
+	VarName  string
+	LetName  string
+	FileName string
+	Line     int
+	Col      int
+}
+
+func (SetStmt) stmtNode() {}
+
+// CallStmt represents invoking a `set` binding by name (e.g., `a` inside `loop(5) { a }`).
+type CallStmt struct {
+	Name string
+	Line int
+	Col  int
+}
+
+func (CallStmt) stmtNode() {}
 
 type parser struct {
 	tokens []lexer.Token
@@ -449,6 +489,15 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return DoWhileStmt{Body: body, Cond: cond, Line: tok.Line, Col: tok.Col}, nil
 
+	case "include":
+		return p.parseInclude(tok)
+
+	case "let":
+		return p.parseLet(tok)
+
+	case "set":
+		return p.parseSet(tok)
+
 	default:
 		if stmt, ok, err := p.parseAssignOrInc(tok); ok || err != nil {
 			if err != nil {
@@ -459,8 +508,178 @@ func (p *parser) parseStmt() (Stmt, error) {
 			}
 			return stmt, nil
 		}
-		return nil, fmt.Errorf("line %d:%d: unknown handler or keyword %q", tok.Line, tok.Col, tok.Literal)
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, fmt.Errorf("line %d:%d: unknown handler or keyword %q", tok.Line, tok.Col, tok.Literal)
+		}
+		return CallStmt{Name: tok.Literal, Line: tok.Line, Col: tok.Col}, nil
 	}
+}
+
+func (p *parser) parseInclude(tok lexer.Token) (IncludeStmt, error) {
+	p.skipNewlines()
+	lb := p.next()
+	if lb.Type != lexer.TokenLBrace {
+		return IncludeStmt{}, fmt.Errorf("line %d:%d: expected '{' after 'include', got %q", lb.Line, lb.Col, lb.Literal)
+	}
+
+	var paths []string
+	for {
+		p.skipNewlines()
+		cur := p.peek()
+		if cur.Type == lexer.TokenEOF {
+			return IncludeStmt{}, fmt.Errorf("line %d:%d: expected '}' to close include block", cur.Line, cur.Col)
+		}
+		if cur.Type == lexer.TokenRBrace {
+			p.next()
+			break
+		}
+
+		// Optional `path=` prefix
+		if cur.Type == lexer.TokenIdent && cur.Literal == "path" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenEqual {
+			p.next()
+			p.next()
+		}
+
+		val := p.peek()
+		if val.Type == lexer.TokenString {
+			p.next()
+			paths = append(paths, val.Literal)
+			continue
+		}
+
+		// Reconstruct unquoted path up to newline, comma, or '}'.
+		var sb strings.Builder
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF || t.Type == lexer.TokenComma {
+				break
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+		}
+		if p.peek().Type == lexer.TokenComma {
+			p.next()
+		}
+		if sb.Len() == 0 {
+			return IncludeStmt{}, fmt.Errorf("line %d:%d: expected path inside include block", val.Line, val.Col)
+		}
+		paths = append(paths, sb.String())
+	}
+
+	if len(paths) == 0 {
+		return IncludeStmt{}, fmt.Errorf("line %d:%d: include block cannot be empty", tok.Line, tok.Col)
+	}
+	return IncludeStmt{Paths: paths, Line: tok.Line, Col: tok.Col}, nil
+}
+
+func (p *parser) parseLet(tok lexer.Token) (LetStmt, error) {
+	lp := p.next()
+	if lp.Type != lexer.TokenLParen {
+		return LetStmt{}, fmt.Errorf("line %d:%d: expected '(' after 'let'", tok.Line, tok.Col)
+	}
+	nameTok := p.next()
+	if nameTok.Type != lexer.TokenIdent && nameTok.Type != lexer.TokenInt {
+		return LetStmt{}, fmt.Errorf("line %d:%d: expected name or number in let(...), got %q", nameTok.Line, nameTok.Col, nameTok.Literal)
+	}
+	rp := p.next()
+	if rp.Type != lexer.TokenRParen {
+		return LetStmt{}, fmt.Errorf("line %d:%d: expected ')' after let name, got %q", rp.Line, rp.Col, rp.Literal)
+	}
+
+	p.skipNewlines()
+	lb := p.next()
+	if lb.Type != lexer.TokenLBrace {
+		return LetStmt{}, fmt.Errorf("line %d:%d: expected '{' after let(%s)", lb.Line, lb.Col, nameTok.Literal)
+	}
+
+	var includes []IncludeStmt
+	for {
+		p.skipNewlines()
+		cur := p.peek()
+		if cur.Type == lexer.TokenEOF {
+			return LetStmt{}, fmt.Errorf("line %d:%d: expected '}' to close let block", cur.Line, cur.Col)
+		}
+		if cur.Type == lexer.TokenRBrace {
+			p.next()
+			break
+		}
+		if cur.Type != lexer.TokenIdent || cur.Literal != "include" {
+			return LetStmt{}, fmt.Errorf("line %d:%d: expected 'include' inside let block, got %q", cur.Line, cur.Col, cur.Literal)
+		}
+		incTok := p.next()
+		inc, err := p.parseInclude(incTok)
+		if err != nil {
+			return LetStmt{}, err
+		}
+		includes = append(includes, inc)
+	}
+
+	if len(includes) == 0 {
+		return LetStmt{}, fmt.Errorf("line %d:%d: let(%s) must contain at least one include block", tok.Line, tok.Col, nameTok.Literal)
+	}
+	return LetStmt{Name: nameTok.Literal, Includes: includes, Line: tok.Line, Col: tok.Col}, nil
+}
+
+func (p *parser) parseSet(tok lexer.Token) (SetStmt, error) {
+	p.skipNewlines()
+	lb := p.next()
+	if lb.Type != lexer.TokenLBrace {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected '{' after 'set'", lb.Line, lb.Col)
+	}
+	p.skipNewlines()
+
+	varTok := p.next()
+	if varTok.Type != lexer.TokenIdent {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected binding name in set block, got %q", varTok.Line, varTok.Col, varTok.Literal)
+	}
+	eqTok := p.next()
+	if eqTok.Type != lexer.TokenEqual {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected '=' after %q in set block", eqTok.Line, eqTok.Col, varTok.Literal)
+	}
+	letKw := p.next()
+	if letKw.Type != lexer.TokenIdent || letKw.Literal != "let" {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected 'let.<name>' in set block, got %q", letKw.Line, letKw.Col, letKw.Literal)
+	}
+	dotTok := p.next()
+	if dotTok.Type != lexer.TokenDot {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected '.' after 'let' in set block", dotTok.Line, dotTok.Col)
+	}
+	letName := p.next()
+	if letName.Type != lexer.TokenIdent && letName.Type != lexer.TokenInt {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected let name after 'let.', got %q", letName.Line, letName.Col, letName.Literal)
+	}
+
+	var fileName string
+	if p.peek().Type == lexer.TokenPipe {
+		p.next()
+		var sb strings.Builder
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+				break
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+		}
+		fileName = sb.String()
+		if fileName == "" {
+			return SetStmt{}, fmt.Errorf("line %d:%d: expected filename after '|'", letName.Line, letName.Col)
+		}
+	}
+
+	p.skipNewlines()
+	rb := p.next()
+	if rb.Type != lexer.TokenRBrace {
+		return SetStmt{}, fmt.Errorf("line %d:%d: expected '}' to close set block, got %q", rb.Line, rb.Col, rb.Literal)
+	}
+
+	return SetStmt{
+		VarName:  varTok.Literal,
+		LetName:  letName.Literal,
+		FileName: fileName,
+		Line:     tok.Line,
+		Col:      tok.Col,
+	}, nil
 }
 
 func (p *parser) parseDecl(tok lexer.Token) (DeclStmt, error) {

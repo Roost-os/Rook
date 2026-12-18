@@ -46,9 +46,10 @@ jobs:
       - name: Verify rook fly on example
         run: |
           ./rook-linux-amd64 --version
-          ./rook-linux-amd64 fly examples/hello.rk
-          test "$(./hello)" = "helloworld"
-          rm -f ./hello
+          printf 'show: "helloworld"\n' > /tmp/hello.rk
+          ./rook-linux-amd64 fly /tmp/hello.rk -o /tmp/hello
+          test "$(/tmp/hello)" = "helloworld"
+          rm -f /tmp/hello.rk /tmp/hello
 
       - name: Publish rolling pre-release
         env:

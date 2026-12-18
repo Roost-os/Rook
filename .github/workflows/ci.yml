@@ -53,16 +53,18 @@ jobs:
 
       - name: Verify rook fly end-to-end
         run: |
-          ./rook fly examples/hello.rk
-          output=$(./hello)
+          printf 'show: "helloworld"\n' > /tmp/hello.rk
+          ./rook fly /tmp/hello.rk -o /tmp/hello
+          output=$(/tmp/hello)
           if [ "$output" != "helloworld" ]; then
             echo "unexpected output: $output"
             exit 1
           fi
-          file_info=$(file ./hello)
+          file_info=$(file /tmp/hello)
           echo "$file_info"
           echo "$file_info" | grep -q "ELF 64-bit LSB executable"
           echo "$file_info" | grep -q "statically linked"
-          ldd_info=$(ldd ./hello 2>&1 || true)
+          ldd_info=$(ldd /tmp/hello 2>&1 || true)
           echo "$ldd_info"
           echo "$ldd_info" | grep -q "not a dynamic executable"
+          rm -f /tmp/hello.rk /tmp/hello

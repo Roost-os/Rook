@@ -13,6 +13,8 @@ import (
 	"github.com/TattvaOrg/Rook/internal/parser"
 )
 
+var version = "dev"
+
 func main() {
 	if len(os.Args) < 2 {
 		printUsage()
@@ -26,6 +28,8 @@ func main() {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
 		}
+	case "version", "-v", "--version":
+		fmt.Printf("rook %s\n", version)
 	case "help", "-h", "--help":
 		printUsage()
 	default:
@@ -37,6 +41,7 @@ func main() {
 
 func printUsage() {
 	fmt.Println("usage: rook fly <file.rk> [-o <output>] [--ir]")
+	fmt.Println("       rook --version")
 }
 
 func runFly(args []string) error {

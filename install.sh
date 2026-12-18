@@ -22,8 +22,8 @@ done
 channel="${ROOK_CHANNEL:-}"
 if [ -z "$channel" ]; then
     printf "Select release channel:\n"
-    printf "1) rolling (latest main build)\n"
-    printf "2) latest (latest stable release)\n"
+    printf "1) rolling (main branch)\n"
+    printf "2) latest (latest release)\n"
     printf "Choice [1]: "
     if [ -r /dev/tty ]; then
         read -r choice </dev/tty || choice="1"
@@ -31,8 +31,8 @@ if [ -z "$channel" ]; then
         choice="1"
     fi
     case "${choice:-1}" in
-        1|rolling) channel="rolling" ;;
-        2|latest) channel="latest" ;;
+        1|rolling|main) channel="rolling" ;;
+        2|latest|release) channel="latest" ;;
         *)
             printf "Invalid choice: %s\n" "$choice" >&2
             exit 1
@@ -41,8 +41,10 @@ if [ -z "$channel" ]; then
 fi
 
 if [ "$channel" = "rolling" ]; then
+    printf "You chose main branch to install.\n"
     base_url="https://github.com/${REPO}/releases/download/rolling"
 elif [ "$channel" = "latest" ]; then
+    printf "You chose latest release to install.\n"
     base_url="https://github.com/${REPO}/releases/latest/download"
 else
     printf "Invalid channel: %s\n" "$channel" >&2
@@ -68,8 +70,23 @@ else
     dest="${HOME}/.local/bin/rook"
 fi
 
+existing=$(command -v rook 2>/dev/null || true)
+if [ -n "$existing" ] && [ -e "$existing" ]; then
+    printf "Found existing rook at %s, removing older version...\n" "$existing"
+    if [ -w "$(dirname "$existing")" ]; then
+        rm -f "$existing"
+    else
+        printf "Cannot remove %s without elevated permissions; installing to %s instead.\n" "$existing" "$dest"
+    fi
+fi
+
+if [ -e "$dest" ]; then
+    rm -f "$dest"
+fi
+
 install -m 0755 "${tmpdir}/${BIN_NAME}" "$dest"
 printf "Installed rook to %s\n" "$dest"
+"$dest" --version || true
 
 case ":${PATH}:" in
     *:"$(dirname "$dest")":*) ;;

@@ -39,11 +39,13 @@ jobs:
 
       - name: Build standalone rook binary
         run: |
-          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w" -o rook-linux-amd64 ./cmd/rook
+          short_sha=$(git rev-parse --short HEAD)
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.version=main (${short_sha})'" -o rook-linux-amd64 ./cmd/rook
           sha256sum rook-linux-amd64 > rook-linux-amd64.sha256
 
       - name: Verify rook fly on example
         run: |
+          ./rook-linux-amd64 --version
           ./rook-linux-amd64 fly examples/hello.rk
           test "$(./hello)" = "helloworld"
           rm -f ./hello

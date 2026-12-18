@@ -1,0 +1,73 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+      - "[0-9]+.[0-9]+.[0-9]+"
+  release:
+    types:
+      - published
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Determine release tag
+        id: tag
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "name=${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+            echo "ref=refs/tags/${{ github.event.release.tag_name }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "ref=${{ github.ref }}" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Checkout
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git init --object-format=sha256
+          git remote add origin "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git"
+          git fetch --depth=1 origin "${{ steps.tag.outputs.ref }}"
+          git checkout FETCH_HEAD
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Run tests and vet
+        run: |
+          go vet ./...
+          go test -v ./...
+
+      - name: Build standalone rook binary
+        run: |
+          tag_name="${{ steps.tag.outputs.name }}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -ldflags="-s -w -X 'main.version=${tag_name}'" -o rook-linux-amd64 ./cmd/rook
+          sha256sum rook-linux-amd64 > rook-linux-amd64.sha256
+
+      - name: Verify rook binary
+        run: |
+          ./rook-linux-amd64 --version
+          ./rook-linux-amd64 fly examples/hello.rk
+          test "$(./hello)" = "helloworld"
+          rm -f ./hello
+
+      - name: Attach binaries to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag_name="${{ steps.tag.outputs.name }}"
+          if gh release view "$tag_name" >/dev/null 2>&1; then
+            gh release upload "$tag_name" rook-linux-amd64 rook-linux-amd64.sha256 --clobber
+          else
+            gh release create "$tag_name" rook-linux-amd64 rook-linux-amd64.sha256 \
+              --title "$tag_name" \
+              --generate-notes
+          fi

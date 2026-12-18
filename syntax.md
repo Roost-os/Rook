@@ -208,15 +208,19 @@ if (a < 0) {
 }
 ```
 
-## Running CLI Commands (`run:`)
+## Running CLI Commands (`run:` and `run()`)
 
-`run:` executes a shell command via `/bin/sh -c` using direct Linux syscalls (`fork`, `execve`, `wait4`) and waits for it to finish:
+Commands use single quotes (`'...'`) and execute via `/bin/sh -c` using direct Linux syscalls (`fork`, `execve`, `wait4`):
+
+- Static command: `run: 'uname -a'` or `run('ls -la')`
+- Dynamic command from user input: `take: 'run()'` reads a command from `stdin`, and `run()` executes it.
 
 ```rook
-run: "uname -a"
-run: "ls -la"
+run: 'uname -a'
+run('ls -la')
 
 loop(3) {
-    run: "echo running"
+    take : 'run()'
+    run()
 }
 ```

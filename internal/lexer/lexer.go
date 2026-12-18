@@ -21,12 +21,15 @@ const (
 	TokenGt
 	TokenGtEq
 	TokenPlus
+	TokenPlusPlus
 	TokenMinus
+	TokenMinusMinus
 	TokenLParen
 	TokenRParen
 	TokenLBrace
 	TokenRBrace
 	TokenComma
+	TokenSemicolon
 	TokenInt
 	TokenFloat
 	TokenString
@@ -262,6 +265,17 @@ func Lex(src string) ([]Token, error) {
 		}
 
 		if ch == '+' {
+			if i+1 < len(src) && src[i+1] == '+' {
+				tokens = append(tokens, Token{
+					Type:    TokenPlusPlus,
+					Literal: "++",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
 			tokens = append(tokens, Token{
 				Type:    TokenPlus,
 				Literal: "+",
@@ -308,7 +322,25 @@ func Lex(src string) ([]Token, error) {
 			continue
 		}
 
+		if ch == ';' {
+			tokens = append(tokens, Token{Type: TokenSemicolon, Literal: ";", Line: line, Col: col})
+			i++
+			col++
+			continue
+		}
+
 		if ch == '-' {
+			if i+1 < len(src) && src[i+1] == '-' {
+				tokens = append(tokens, Token{
+					Type:    TokenMinusMinus,
+					Literal: "--",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
 			tokens = append(tokens, Token{
 				Type:    TokenMinus,
 				Literal: "-",

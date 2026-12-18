@@ -2,7 +2,7 @@
 
 This document lists all available `rook` commands, flags, and what they do.
 
-## `rook fly <file.rk> [-o <output>] [--ir]`
+### `rook fly <file.rk> [-o <output>] [--ir]`
 
 Compiles a `.rk` source file into a standalone `x86_64` Linux ELF64 executable binary.
 
@@ -22,7 +22,7 @@ rook fly hello.rk -o mybin
 rook fly hello.rk --ir
 ```
 
-## `rook run <file.rk> [--ir]`
+### `rook run <file.rk> [--ir]`
 
 Compiles a `.rk` source file into a temporary binary, executes it immediately, forwards its exit code, and deletes the temporary binary when finished.
 
@@ -35,7 +35,7 @@ rook run hello.rk
 rook run hello.rk --ir
 ```
 
-## `rook check <file.rk>`
+### `rook check <file.rk>`
 
 Validates syntax, `include` paths, and variable declarations/types without generating or writing a binary.
 
@@ -45,7 +45,7 @@ Example:
 rook check hello.rk
 ```
 
-## `rook --version`
+### `rook --version`
 
 Prints the installed Rook compiler version. Aliases: `rook -v`, `rook version`.
 
@@ -55,6 +55,6 @@ Example:
 rook --version
 ```
 
-## `rook help`
+### `rook help`
 
 Prints CLI usage information. Aliases: `rook -h`, `rook --help`.

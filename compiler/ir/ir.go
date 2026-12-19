@@ -38,6 +38,7 @@ const (
 	OpJumpIf
 	OpJumpIfFloat
 	OpJumpIfExists
+	OpJumpIfRoot
 	OpExit
 )
 
@@ -190,6 +191,15 @@ func (l *lowerer) resolveFloatOp(op parser.IntOperand, line, col int) (Operand, 
 }
 
 func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
+	if cond.Kind == "is_root" {
+		wantNotRoot := cond.Negated != negate
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:      OpJumpIfRoot,
+			Negated: wantNotRoot,
+			Label:   label,
+		})
+		return nil
+	}
 	if cond.Kind == "exists" {
 		wantNotExists := cond.Negated != negate
 		if sym, ok := l.vars[cond.Target]; ok {
@@ -1059,6 +1069,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_FLOAT %s %s %s -> %s\n", i, formatOperand(instr.Left), instr.Cond, formatOperand(instr.Right), instr.Label)
 		case OpJumpIfExists:
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_EXISTS neg=%v -> %s\n", i, instr.Negated, instr.Label)
+		case OpJumpIfRoot:
+			fmt.Fprintf(&sb, "%04d: JUMP_IF_ROOT neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
 		}

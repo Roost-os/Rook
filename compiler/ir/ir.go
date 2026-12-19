@@ -22,6 +22,7 @@ const (
 	OpCreateFile
 	OpCreateFileVar
 	OpWriteFile
+	OpDeleteFile
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -456,6 +457,34 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					Append:       s.Append,
 				})
 			}
+
+		case parser.DeleteStmt:
+			if s.MaybeVar {
+				if sym, ok := l.vars[s.Target]; ok {
+					if sym.typ != parser.TypeString {
+						return fmt.Errorf("line %d:%d: delete target %q must be string or set binding", s.Line, s.Col, s.Target)
+					}
+					l.mod.Instrs = append(l.mod.Instrs, Instr{
+						Op:        OpDeleteFile,
+						PathIsVar: true,
+						CmdBuf:    sym.slot,
+					})
+					continue
+				}
+				if files, ok := l.aliases[s.Target]; ok {
+					for _, f := range files {
+						l.mod.Instrs = append(l.mod.Instrs, Instr{
+							Op:   OpDeleteFile,
+							Path: f.abs,
+						})
+					}
+					continue
+				}
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:   OpDeleteFile,
+				Path: s.Target,
+			})
 
 		case parser.TakeStmt:
 			sym, ok := l.vars[s.VarName]
@@ -957,6 +986,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: CREATE_FILE_VAR buf[%d]\n", i, instr.CmdBuf)
 		case OpWriteFile:
 			fmt.Fprintf(&sb, "%04d: WRITE_FILE append=%v\n", i, instr.Append)
+		case OpDeleteFile:
+			fmt.Fprintf(&sb, "%04d: DELETE_FILE\n", i)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

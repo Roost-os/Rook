@@ -398,6 +398,18 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emitU32(flags)
 			a.call("fn_write_file")
 
+		case ir.OpDeleteFile:
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, pOff) // lea rsi, [rip + pOff]
+			}
+			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+			a.emit(0x48, 0xc7, 0xc2, 0x00, 0x00, 0x00, 0x00) // mov rdx, 0
+			a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
+			a.emit(0x0f, 0x05)                               // syscall
+
 		case ir.OpStoreInt:
 			// mov rax, imm64
 			a.emit(0x48, 0xb8)

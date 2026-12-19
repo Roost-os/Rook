@@ -110,6 +110,16 @@ type WriteStmt struct {
 
 func (WriteStmt) stmtNode() {}
 
+// DeleteStmt represents `delete: a`, `delete: strVar`, or `delete: /path/to/file`.
+type DeleteStmt struct {
+	Target   string
+	MaybeVar bool
+	Line     int
+	Col      int
+}
+
+func (DeleteStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -529,6 +539,37 @@ func (p *parser) parseStmt() (Stmt, error) {
 
 	case "write":
 		return p.parseWrite(tok, false)
+
+	case "delete":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'delete'", tok.Line, tok.Col)
+		}
+		p.next()
+		cur := p.peek()
+		if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+			p.next()
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return DeleteStmt{Target: cur.Literal, Line: tok.Line, Col: tok.Col}, nil
+		}
+		var sb strings.Builder
+		tokCount := 0
+		singleIdent := false
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+				break
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+			tokCount++
+			singleIdent = tokCount == 1 && t.Type == lexer.TokenIdent
+		}
+		if sb.Len() == 0 {
+			return nil, fmt.Errorf("line %d:%d: expected target or path after 'delete:'", tok.Line, tok.Col)
+		}
+		return DeleteStmt{Target: sb.String(), MaybeVar: singleIdent, Line: tok.Line, Col: tok.Col}, nil
 
 	case "create":
 		if p.peek().Type != lexer.TokenColon {

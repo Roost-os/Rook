@@ -404,3 +404,29 @@ write(p) {
 		t.Fatalf("unexpected w1: %#v", w1)
 	}
 }
+
+func TestParseDelete(t *testing.T) {
+	src := `
+delete: a
+delete: /tmp/foo.txt
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	d0 := prog.Statements[0].(DeleteStmt)
+	if d0.Target != "a" || !d0.MaybeVar {
+		t.Fatalf("unexpected d0: %#v", d0)
+	}
+	d1 := prog.Statements[1].(DeleteStmt)
+	if d1.Target != "/tmp/foo.txt" || d1.MaybeVar {
+		t.Fatalf("unexpected d1: %#v", d1)
+	}
+}

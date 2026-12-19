@@ -540,6 +540,40 @@ func (p *parser) parseStmt() (Stmt, error) {
 	case "write":
 		return p.parseWrite(tok, false)
 
+	case "edit":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)
+		}
+		p.next()
+		targetTok := p.next()
+		if targetTok.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected target name after 'edit:'", targetTok.Line, targetTok.Col)
+		}
+		// Expect `-->` or `->`
+		if p.peek().Type == lexer.TokenMinusMinus {
+			p.next()
+		} else if p.peek().Type == lexer.TokenMinus {
+			p.next()
+		} else {
+			return nil, fmt.Errorf("line %d:%d: expected '-->' after 'edit: %s'", targetTok.Line, targetTok.Col, targetTok.Literal)
+		}
+		gtTok := p.next()
+		if gtTok.Type != lexer.TokenGt {
+			return nil, fmt.Errorf("line %d:%d: expected '>' in '-->'", gtTok.Line, gtTok.Col)
+		}
+		wTok := p.next()
+		if wTok.Type != lexer.TokenIdent || wTok.Literal != "write" {
+			return nil, fmt.Errorf("line %d:%d: expected 'write(...)' after '-->'", wTok.Line, wTok.Col)
+		}
+		ws, err := p.parseWrite(wTok, true)
+		if err != nil {
+			return nil, err
+		}
+		if ws.Target != targetTok.Literal {
+			return nil, fmt.Errorf("line %d:%d: edit target %q does not match write target %q", tok.Line, tok.Col, targetTok.Literal, ws.Target)
+		}
+		return ws, nil
+
 	case "delete":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'delete'", tok.Line, tok.Col)

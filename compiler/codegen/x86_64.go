@@ -282,7 +282,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	pathBufOff := cmdBufOff + numCmdBufs*256
 	bssSize := uint64(pathBufOff + 256)
 
-	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile bool
+	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -302,6 +302,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeRun = true
 		case ir.OpCreateFile, ir.OpCreateFileVar:
 			needCreateFile = true
+		case ir.OpWriteFile:
+			needWriteFile = true
 		}
 	}
 
@@ -361,6 +363,40 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpCreateFileVar:
 			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + buf]
 			a.call("fn_create_file")
+
+		case ir.OpWriteFile:
+			if instr.PathIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x3d, pOff) // lea rdi, [rip + pOff]
+			}
+			if instr.ContentIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.ContentBuf*256) // lea rsi, [rip + contentBuf]
+				// Compute strlen(rsi) into rdx
+				a.emit(0x48, 0x31, 0xd2) // xor rdx, rdx
+				lenLoop := a.newInternalLabel("wflen")
+				lenDone := a.newInternalLabel("wfdone")
+				a.label(lenLoop)
+				a.emit(0x80, 0x3c, 0x16, 0x00) // cmp byte [rsi + rdx], 0
+				a.jcc(0x84, lenDone)
+				a.emit(0x48, 0xff, 0xc2) // inc rdx
+				a.jmp(lenLoop)
+				a.label(lenDone)
+			} else {
+				cBytes := []byte(instr.Text)
+				cOff := a.addRodata(cBytes)
+				a.leaRodata(0x35, cOff) // lea rsi, [rip + cOff]
+				a.emit(0x48, 0xc7, 0xc2)
+				a.emitU32(uint32(len(cBytes))) // mov rdx, len
+			}
+			flags := uint32(0x241) // O_WRONLY | O_CREAT | O_TRUNC
+			if instr.Append {
+				flags = 0x441 // O_WRONLY | O_CREAT | O_APPEND
+			}
+			a.emit(0x49, 0xc7, 0xc0) // mov r8, flags
+			a.emitU32(flags)
+			a.call("fn_write_file")
 
 		case ir.OpStoreInt:
 			// mov rax, imm64
@@ -528,6 +564,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needCreateFile {
 		emitCreateFileHelper(a, pathBufOff)
+	}
+	if needWriteFile {
+		emitWriteFileHelper(a)
 	}
 	if needTakeInt {
 		emitTakeIntHelper(a, inBufOff)
@@ -1087,5 +1126,38 @@ func emitCreateFileHelper(a *asm, pathBufOff int) {
 	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0)          // mov rax, 3 (sys_close)
 	a.emit(0x0f, 0x05)                               // syscall
 	a.label("cf_ret")
+	a.emit(0xc3)
+}
+
+func (a *asm) newInternalLabel(prefix string) string {
+	return fmt.Sprintf("_%s_%d", prefix, len(a.code)+len(a.labels))
+}
+
+func emitWriteFileHelper(a *asm) {
+	// fn_write_file(rdi = pathPtr, rsi = contentPtr, rdx = contentLen, r8 = openFlags)
+	a.label("fn_write_file")
+	a.emit(0x56)                                     // push rsi
+	a.emit(0x52)                                     // push rdx
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi (path)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x4c, 0x89, 0xc2)                         // mov rdx, r8 (flags)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x5a)                                     // pop rdx
+	a.emit(0x5e)                                     // pop rsi
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x8c, "wf_ret")                            // jl wf_ret
+	a.emit(0x50)                                     // push rax (fd)
+	a.emit(0x48, 0x85, 0xd2)                         // test rdx, rdx
+	a.jcc(0x84, "wf_close")                          // jz wf_close
+	a.emit(0x48, 0x89, 0xc7)                         // mov rdi, rax
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)          // mov rax, 1 (sys_write)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.label("wf_close")
+	a.emit(0x5f)                            // pop rdi (fd)
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)                      // syscall
+	a.label("wf_ret")
 	a.emit(0xc3)
 }

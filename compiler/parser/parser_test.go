@@ -376,3 +376,31 @@ create: p
 		t.Fatalf("unexpected c3: %#v", c3)
 	}
 }
+
+func TestParseWrite(t *testing.T) {
+	src := `
+write(a) {hello world}
+write(p) {
+    "quoted text"
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	w0 := prog.Statements[0].(WriteStmt)
+	if w0.Target != "a" || w0.Content != "hello world\n" || w0.Append {
+		t.Fatalf("unexpected w0: %#v", w0)
+	}
+	w1 := prog.Statements[1].(WriteStmt)
+	if w1.Target != "p" || w1.Content != "quoted text" {
+		t.Fatalf("unexpected w1: %#v", w1)
+	}
+}

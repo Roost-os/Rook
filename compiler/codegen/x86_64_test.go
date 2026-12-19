@@ -404,3 +404,37 @@ show: "ok"
 		t.Fatalf("got %q, want %q", string(b2), "from string var")
 	}
 }
+
+func TestDeleteFile(t *testing.T) {
+	dir := t.TempDir()
+	rkFile := filepath.Join(dir, "todel.rk")
+	if err := os.WriteFile(rkFile, []byte("show: \"bye\"\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	varFile := filepath.Join(dir, "var_todel.txt")
+	if err := os.WriteFile(varFile, []byte("bye\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	src := `
+let(d) {
+    include { path=` + rkFile + ` }
+}
+set { a = let.d }
+delete: a
+
+string p = "` + varFile + `"
+delete: p
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("unexpected output: %q", got)
+	}
+	if _, err := os.Stat(rkFile); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted", rkFile)
+	}
+	if _, err := os.Stat(varFile); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be deleted", varFile)
+	}
+}

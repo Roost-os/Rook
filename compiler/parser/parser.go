@@ -14,6 +14,7 @@ type VarType int
 const (
 	TypeInt VarType = iota
 	TypeFloat
+	TypeString
 )
 
 // Program is the root AST node for a Rook source file.
@@ -58,11 +59,13 @@ type ShowStmt struct {
 
 func (ShowStmt) stmtNode() {}
 
-// RunStmt represents `run: 'command'` or `run('command')`.
+// RunStmt represents `run: 'command'`, `run('command')`, `run: var`, or `run(var)`.
 type RunStmt struct {
-	Cmd  string
-	Line int
-	Col  int
+	Cmd     string
+	VarName string
+	IsVar   bool
+	Line    int
+	Col     int
 }
 
 func (RunStmt) stmtNode() {}
@@ -83,12 +86,13 @@ type TakeRunStmt struct {
 
 func (TakeRunStmt) stmtNode() {}
 
-// DeclStmt represents `int a = 10` or `float b = 10.10`.
+// DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
 	Name     string
 	IntVal   int64
 	FloatVal float64
+	StrVal   string
 	Line     int
 	Col      int
 }
@@ -426,13 +430,20 @@ func (p *parser) parseStmt() (Stmt, error) {
 		if p.peek().Type == lexer.TokenColon {
 			p.next()
 			arg := p.next()
-			if arg.Type != lexer.TokenSingleString && arg.Type != lexer.TokenString {
-				return nil, fmt.Errorf("line %d:%d: expected command string after 'run:', got %q", arg.Line, arg.Col, arg.Literal)
+			switch arg.Type {
+			case lexer.TokenSingleString, lexer.TokenString:
+				if err := p.expectEndOfStmt(); err != nil {
+					return nil, err
+				}
+				return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
+			case lexer.TokenIdent:
+				if err := p.expectEndOfStmt(); err != nil {
+					return nil, err
+				}
+				return RunStmt{VarName: arg.Literal, IsVar: true, Line: tok.Line, Col: tok.Col}, nil
+			default:
+				return nil, fmt.Errorf("line %d:%d: expected command string or variable after 'run:', got %q", arg.Line, arg.Col, arg.Literal)
 			}
-			if err := p.expectEndOfStmt(); err != nil {
-				return nil, err
-			}
-			return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 		}
 		if p.peek().Type == lexer.TokenLParen {
 			p.next()
@@ -444,8 +455,14 @@ func (p *parser) parseStmt() (Stmt, error) {
 				return RunDynamicStmt{Line: tok.Line, Col: tok.Col}, nil
 			}
 			arg := p.next()
-			if arg.Type != lexer.TokenSingleString && arg.Type != lexer.TokenString {
-				return nil, fmt.Errorf("line %d:%d: expected command string or ')' in run(...), got %q", arg.Line, arg.Col, arg.Literal)
+			var stmt RunStmt
+			switch arg.Type {
+			case lexer.TokenSingleString, lexer.TokenString:
+				stmt = RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}
+			case lexer.TokenIdent:
+				stmt = RunStmt{VarName: arg.Literal, IsVar: true, Line: tok.Line, Col: tok.Col}
+			default:
+				return nil, fmt.Errorf("line %d:%d: expected command string, variable, or ')' in run(...), got %q", arg.Line, arg.Col, arg.Literal)
 			}
 			rp := p.next()
 			if rp.Type != lexer.TokenRParen {
@@ -454,7 +471,7 @@ func (p *parser) parseStmt() (Stmt, error) {
 			if err := p.expectEndOfStmt(); err != nil {
 				return nil, err
 			}
-			return RunStmt{Cmd: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
+			return stmt, nil
 		}
 		return nil, fmt.Errorf("line %d:%d: expected ':' or '(' after 'run'", tok.Line, tok.Col)
 
@@ -511,7 +528,7 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return TakeStmt{VarName: arg.Literal, Line: tok.Line, Col: tok.Col}, nil
 
-	case "int", "float":
+	case "int", "float", "string":
 		stmt, err := p.parseDecl(tok)
 		if err != nil {
 			return nil, err
@@ -903,8 +920,11 @@ func (p *parser) parseIf(ifTok lexer.Token) (IfStmt, error) {
 
 func (p *parser) parseDecl(tok lexer.Token) (DeclStmt, error) {
 	varType := TypeInt
-	if tok.Literal == "float" {
+	switch tok.Literal {
+	case "float":
 		varType = TypeFloat
+	case "string":
+		varType = TypeString
 	}
 	nameTok := p.next()
 	if nameTok.Type != lexer.TokenIdent {
@@ -920,6 +940,15 @@ func (p *parser) parseDecl(tok lexer.Token) (DeclStmt, error) {
 		return stmt, nil
 	}
 	p.next()
+
+	if varType == TypeString {
+		valTok := p.next()
+		if valTok.Type != lexer.TokenString && valTok.Type != lexer.TokenSingleString {
+			return DeclStmt{}, fmt.Errorf("line %d:%d: expected string literal for 'string %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
+		}
+		stmt.StrVal = valTok.Literal
+		return stmt, nil
+	}
 
 	neg := false
 	if p.peek().Type == lexer.TokenMinus {

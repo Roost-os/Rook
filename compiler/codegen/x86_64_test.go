@@ -280,3 +280,20 @@ loop(2) {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestStringVariables(t *testing.T) {
+	src := `
+string osname = "roost"
+string cmd
+show: osname
+show: cmd
+take: cmd
+show: cmd
+run(cmd)
+`
+	got := compileAndRun(t, src, "echo dynamic-cmd\n")
+	want := "roost\n\necho dynamic-cmd\ndynamic-cmd\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

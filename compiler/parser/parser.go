@@ -98,6 +98,18 @@ type CreateStmt struct {
 
 func (CreateStmt) stmtNode() {}
 
+// WriteStmt represents `write(target) { ... }`.
+type WriteStmt struct {
+	Target          string
+	Content         string
+	ContentMaybeVar bool
+	Append          bool
+	Line            int
+	Col             int
+}
+
+func (WriteStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -514,6 +526,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return stmt, nil
 		}
 		return nil, fmt.Errorf("line %d:%d: expected ':' or '(' after 'run'", tok.Line, tok.Col)
+
+	case "write":
+		return p.parseWrite(tok, false)
 
 	case "create":
 		if p.peek().Type != lexer.TokenColon {
@@ -1174,5 +1189,89 @@ func (p *parser) parseCppFor(forTok lexer.Token) (Stmt, error) {
 		Body: body,
 		Line: forTok.Line,
 		Col:  forTok.Col,
+	}, nil
+}
+
+func (p *parser) parseWrite(tok lexer.Token, appendMode bool) (WriteStmt, error) {
+	lp := p.next()
+	if lp.Type != lexer.TokenLParen {
+		return WriteStmt{}, fmt.Errorf("line %d:%d: expected '(' after 'write'", tok.Line, tok.Col)
+	}
+	targetTok := p.next()
+	if targetTok.Type != lexer.TokenIdent {
+		return WriteStmt{}, fmt.Errorf("line %d:%d: expected target name inside write(...)", targetTok.Line, targetTok.Col)
+	}
+	rp := p.next()
+	if rp.Type != lexer.TokenRParen {
+		return WriteStmt{}, fmt.Errorf("line %d:%d: expected ')' after %q, got %q", rp.Line, rp.Col, targetTok.Literal, rp.Literal)
+	}
+
+	p.skipNewlines()
+	lb := p.next()
+	if lb.Type != lexer.TokenLBrace {
+		return WriteStmt{}, fmt.Errorf("line %d:%d: expected '{' after write(%s)", lb.Line, lb.Col, targetTok.Literal)
+	}
+
+	p.skipNewlines()
+	// Check for single quoted string literal inside { ... }
+	if cur := p.peek(); cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+		saved := p.pos
+		p.next()
+		p.skipNewlines()
+		if p.peek().Type == lexer.TokenRBrace {
+			p.next()
+			return WriteStmt{
+				Target:  targetTok.Literal,
+				Content: cur.Literal,
+				Append:  appendMode,
+				Line:    tok.Line,
+				Col:     tok.Col,
+			}, nil
+		}
+		p.pos = saved
+	}
+
+	var sb strings.Builder
+	tokCount := 0
+	singleIdent := false
+	needSpace := false
+	for {
+		t := p.peek()
+		if t.Type == lexer.TokenEOF {
+			return WriteStmt{}, fmt.Errorf("line %d:%d: expected '}' to close write block", t.Line, t.Col)
+		}
+		if t.Type == lexer.TokenRBrace {
+			p.next()
+			break
+		}
+		p.next()
+		if t.Type == lexer.TokenNewline {
+			if sb.Len() > 0 {
+				sb.WriteByte('\n')
+			}
+			needSpace = false
+			continue
+		}
+		if needSpace {
+			sb.WriteByte(' ')
+		}
+		sb.WriteString(t.Literal)
+		needSpace = true
+		tokCount++
+		singleIdent = tokCount == 1 && t.Type == lexer.TokenIdent
+	}
+
+	content := strings.TrimRight(sb.String(), "\n")
+	if content != "" && !singleIdent {
+		content += "\n"
+	}
+
+	return WriteStmt{
+		Target:          targetTok.Literal,
+		Content:         content,
+		ContentMaybeVar: singleIdent,
+		Append:          appendMode,
+		Line:            tok.Line,
+		Col:             tok.Col,
 	}, nil
 }

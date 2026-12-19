@@ -21,6 +21,7 @@ const (
 	OpTakeRun
 	OpCreateFile
 	OpCreateFileVar
+	OpWriteFile
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -49,18 +50,23 @@ type Operand struct {
 
 // Instr is a single backend-independent IR instruction.
 type Instr struct {
-	Op       OpKind
-	Text     string
-	Slot     int
-	CmdBuf   int
-	IntVal   int64
-	FloatVal float64
-	Left     Operand
-	BinOp    string // "", "+", "-"
-	Right    Operand
-	Cond     string // "<", "<=", ">", ">=", "==", "!="
-	Label    string
-	Code     int
+	Op           OpKind
+	Text         string
+	Path         string
+	Slot         int
+	CmdBuf       int
+	ContentBuf   int
+	PathIsVar    bool
+	ContentIsVar bool
+	Append       bool
+	IntVal       int64
+	FloatVal     float64
+	Left         Operand
+	BinOp        string // "", "+", "-"
+	Right        Operand
+	Cond         string // "<", "<=", ">", ">=", "==", "!="
+	Label        string
+	Code         int
 }
 
 type varSym struct {
@@ -405,6 +411,51 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Op:   OpCreateFile,
 				Text: s.Path,
 			})
+
+		case parser.WriteStmt:
+			var contentIsVar bool
+			var contentBuf int
+			contentText := s.Content
+			if s.ContentMaybeVar {
+				if csym, ok := l.vars[s.Content]; ok {
+					if csym.typ != parser.TypeString {
+						return fmt.Errorf("line %d:%d: write content variable %q must be string", s.Line, s.Col, s.Content)
+					}
+					contentIsVar = true
+					contentBuf = csym.slot
+				} else {
+					contentText = s.Content + "\n"
+				}
+			}
+			if sym, ok := l.vars[s.Target]; ok {
+				if sym.typ != parser.TypeString {
+					return fmt.Errorf("line %d:%d: write target %q must be string or set binding", s.Line, s.Col, s.Target)
+				}
+				l.mod.Instrs = append(l.mod.Instrs, Instr{
+					Op:           OpWriteFile,
+					PathIsVar:    true,
+					CmdBuf:       sym.slot,
+					ContentIsVar: contentIsVar,
+					ContentBuf:   contentBuf,
+					Text:         contentText,
+					Append:       s.Append,
+				})
+				continue
+			}
+			files, ok := l.aliases[s.Target]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undefined write target %q", s.Line, s.Col, s.Target)
+			}
+			for _, f := range files {
+				l.mod.Instrs = append(l.mod.Instrs, Instr{
+					Op:           OpWriteFile,
+					Path:         f.abs,
+					ContentIsVar: contentIsVar,
+					ContentBuf:   contentBuf,
+					Text:         contentText,
+					Append:       s.Append,
+				})
+			}
 
 		case parser.TakeStmt:
 			sym, ok := l.vars[s.VarName]
@@ -904,6 +955,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: CREATE_FILE %q\n", i, instr.Text)
 		case OpCreateFileVar:
 			fmt.Fprintf(&sb, "%04d: CREATE_FILE_VAR buf[%d]\n", i, instr.CmdBuf)
+		case OpWriteFile:
+			fmt.Fprintf(&sb, "%04d: WRITE_FILE append=%v\n", i, instr.Append)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

@@ -363,3 +363,44 @@ show: "ok"
 		t.Fatalf("expected %s to exist: %v", varPath, err)
 	}
 }
+
+func TestWriteFile(t *testing.T) {
+	dir := t.TempDir()
+	rkFile := filepath.Join(dir, "target.rk")
+	if err := os.WriteFile(rkFile, []byte("show: \"old\"\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	strTarget := filepath.Join(dir, "from_str.txt")
+
+	src := `
+let(t) {
+    include { path=` + rkFile + ` }
+}
+set { a = let.t }
+write(a) {hello world}
+
+string p = "` + strTarget + `"
+string msg = "from string var"
+create: p
+write(p) {msg}
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("unexpected output: %q", got)
+	}
+	b1, err := os.ReadFile(rkFile)
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	if string(b1) != "hello world\n" {
+		t.Fatalf("got %q, want %q", string(b1), "hello world\n")
+	}
+	b2, err := os.ReadFile(strTarget)
+	if err != nil {
+		t.Fatalf("read strTarget failed: %v", err)
+	}
+	if string(b2) != "from string var" {
+		t.Fatalf("got %q, want %q", string(b2), "from string var")
+	}
+}

@@ -430,3 +430,22 @@ delete: /tmp/foo.txt
 		t.Fatalf("unexpected d1: %#v", d1)
 	}
 }
+
+func TestParseEdit(t *testing.T) {
+	src := `edit: a --> write(a) {appended line}`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 1 {
+		t.Fatalf("got %d statements, want 1", len(prog.Statements))
+	}
+	ws := prog.Statements[0].(WriteStmt)
+	if ws.Target != "a" || ws.Content != "appended line\n" || !ws.Append {
+		t.Fatalf("unexpected edit stmt: %#v", ws)
+	}
+}

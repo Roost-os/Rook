@@ -438,3 +438,34 @@ show: "ok"
 		t.Fatalf("expected %s to be deleted", varFile)
 	}
 }
+
+func TestEditAppendFile(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "notes.rk")
+	if err := os.WriteFile(target, []byte("first\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	src := `
+let(n) {
+    include { path=` + target + ` }
+}
+set { a = let.n }
+edit: a --> write(a) {second}
+string p = "` + target + `"
+edit: p --> write(p) {third}
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("unexpected output: %q", got)
+	}
+	b, err := os.ReadFile(target)
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	want := "first\nsecond\nthird\n"
+	if string(b) != want {
+		t.Fatalf("got %q, want %q", string(b), want)
+	}
+}

@@ -964,8 +964,12 @@ func Lower(prog *parser.Program) (*Module, error) {
 func LowerWithDir(prog *parser.Program, baseDir string) (*Module, error) {
 	seq := 0
 	l := &lowerer{
-		mod:           &Module{},
-		vars:          make(map[string]varSym),
+		mod: &Module{
+			NumSlots: 1, // slot 0 is reserved for built-in `status`
+		},
+		vars: map[string]varSym{
+			"status": {typ: parser.TypeInt, slot: 0},
+		},
 		lets:          make(map[string][]includedFile),
 		aliases:       make(map[string][]includedFile),
 		funcs:         make(map[string][]parser.Stmt),

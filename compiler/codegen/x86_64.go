@@ -280,7 +280,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		numCmdBufs = 1
 	}
 	pathBufOff := cmdBufOff + numCmdBufs*256
-	bssSize := uint64(pathBufOff + 256)
+	wstatusOff := pathBufOff + 256
+	bssSize := uint64(wstatusOff + 8)
 
 	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile bool
 	for _, instr := range mod.Instrs {
@@ -606,7 +607,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		emitTakeFloatHelper(a, inBufOff)
 	}
 	if needRun {
-		emitRunCmdHelper(a, envpOff, runArgvOff)
+		emitRunCmdHelper(a, envpOff, runArgvOff, wstatusOff)
 	}
 
 	codeLen := len(a.code)
@@ -1015,7 +1016,7 @@ func emitTakeFloatHelper(a *asm, inBufOff int) {
 	a.emit(0xc3)
 }
 
-func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int) {
+func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int, wstatusOff int) {
 	shOff := a.addRodata([]byte("/bin/sh\x00"))
 	dashCOff := a.addRodata([]byte("-c\x00"))
 
@@ -1036,14 +1037,20 @@ func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int) {
 	a.jcc(0x84, "rc_child")  // jz rc_child
 	a.jcc(0x8c, "rc_done")   // jl rc_done
 
-	// Parent: sys_wait4(pid, NULL, 0, NULL) (61)
+	// Parent: sys_wait4(pid, &wstatus, 0, NULL) (61)
 	a.emit(0x48, 0x89, 0xc7)                // mov rdi, rax
-	a.emit(0x31, 0xf6)                      // xor esi, esi
+	a.leaBss(0x35, wstatusOff)              // lea rsi, [rip + wstatusOff]
 	a.emit(0x31, 0xd2)                      // xor edx, edx
 	a.emit(0x45, 0x31, 0xd2)                // xor r10d, r10d
 	a.emit(0x48, 0xc7, 0xc0, 0x3d, 0, 0, 0) // mov rax, 61
 	a.emit(0x0f, 0x05)                      // syscall
-	a.emit(0xc3)                            // ret
+	// Extract exit code: (wstatus >> 8) & 0xff -> slot[0] (status)
+	a.leaBss(0x35, wstatusOff)           // lea rsi, [rip + wstatusOff]
+	a.emit(0x8b, 0x06)                   // mov eax, [rsi]
+	a.emit(0xc1, 0xe8, 0x08)             // shr eax, 8
+	a.emit(0x25, 0xff, 0x00, 0x00, 0x00) // and eax, 0xff
+	a.movBssFromRax(0)                   // store into slot[0] (status)
+	a.emit(0xc3)                         // ret
 
 	a.label("rc_child")
 	a.leaRodata(0x3d, shOff)   // lea rdi, [rip + shOff]
@@ -1066,6 +1073,8 @@ func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int) {
 	a.emit(0x0f, 0x05)
 
 	a.label("rc_done")
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
+	a.movBssFromRax(0)
 	a.emit(0xc3)
 }
 

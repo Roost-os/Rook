@@ -37,6 +37,7 @@ const (
 	OpJump
 	OpJumpIf
 	OpJumpIfFloat
+	OpJumpIfExists
 	OpExit
 )
 
@@ -60,6 +61,7 @@ type Instr struct {
 	PathIsVar    bool
 	ContentIsVar bool
 	Append       bool
+	Negated      bool
 	IntVal       int64
 	FloatVal     float64
 	Left         Operand
@@ -188,6 +190,33 @@ func (l *lowerer) resolveFloatOp(op parser.IntOperand, line, col int) (Operand, 
 }
 
 func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
+	if cond.Kind == "exists" {
+		wantNotExists := cond.Negated != negate
+		if sym, ok := l.vars[cond.Target]; ok {
+			if sym.typ != parser.TypeString {
+				return fmt.Errorf("line %d:%d: exists target %q must be string or set binding", line, col, cond.Target)
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:        OpJumpIfExists,
+				PathIsVar: true,
+				CmdBuf:    sym.slot,
+				Negated:   wantNotExists,
+				Label:     label,
+			})
+			return nil
+		}
+		files, ok := l.aliases[cond.Target]
+		if !ok || len(files) == 0 {
+			return fmt.Errorf("line %d:%d: undefined exists target %q", line, col, cond.Target)
+		}
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:      OpJumpIfExists,
+			Path:    files[0].abs,
+			Negated: wantNotExists,
+			Label:   label,
+		})
+		return nil
+	}
 	op := cond.Op
 	if negate {
 		op = negateCond(op)
@@ -1024,6 +1053,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP_IF %s %s %s -> %s\n", i, formatOperand(instr.Left), instr.Cond, formatOperand(instr.Right), instr.Label)
 		case OpJumpIfFloat:
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_FLOAT %s %s %s -> %s\n", i, formatOperand(instr.Left), instr.Cond, formatOperand(instr.Right), instr.Label)
+		case OpJumpIfExists:
+			fmt.Fprintf(&sb, "%04d: JUMP_IF_EXISTS neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
 		}

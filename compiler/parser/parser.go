@@ -43,11 +43,14 @@ type IntExpr struct {
 	Right IntOperand
 }
 
-// CondExpr represents `<left> (<|<=|>|>=|==|!=) <right>`.
+// CondExpr represents `<left> (<|<=|>|>=|==|!=) <right>` or `exists(a)`.
 type CondExpr struct {
-	Left  IntOperand
-	Op    string
-	Right IntOperand
+	Kind    string // "", "exists"
+	Target  string
+	Negated bool
+	Left    IntOperand
+	Op      string
+	Right   IntOperand
 }
 
 // ShowStmt represents `show: "text"` or `show: varName`.
@@ -435,6 +438,35 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 	if p.peek().Type == lexer.TokenLParen {
 		hasParen = true
 		p.next()
+	}
+	negated := false
+	if p.peek().Type == lexer.TokenBang {
+		negated = true
+		p.next()
+	}
+	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "exists" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
+		p.next() // consume 'exists'
+		p.next() // consume '('
+		targetTok := p.next()
+		if targetTok.Type != lexer.TokenIdent {
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected target name inside exists(...)", targetTok.Line, targetTok.Col)
+		}
+		rp := p.next()
+		if rp.Type != lexer.TokenRParen {
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected ')' after %q, got %q", rp.Line, rp.Col, targetTok.Literal, rp.Literal)
+		}
+		if hasParen {
+			outer := p.peek()
+			if outer.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", outer.Line, outer.Col, outer.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{Kind: "exists", Target: targetTok.Literal, Negated: negated}, nil
+	}
+	if negated {
+		t := p.peek()
+		return CondExpr{}, fmt.Errorf("line %d:%d: unexpected '!' before %q", t.Line, t.Col, t.Literal)
 	}
 	left, err := p.parseIntOperand()
 	if err != nil {

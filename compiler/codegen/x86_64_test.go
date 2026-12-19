@@ -469,3 +469,41 @@ show: "ok"
 		t.Fatalf("got %q, want %q", string(b), want)
 	}
 }
+
+func TestExistsCheck(t *testing.T) {
+	dir := t.TempDir()
+	existing := filepath.Join(dir, "present.txt")
+	if err := os.WriteFile(existing, []byte("hi"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	missing := filepath.Join(dir, "missing.txt")
+
+	src := `
+let(f) {
+    include { path=` + existing + ` }
+}
+set { a = let.f }
+if (exists(a)) {
+    show: "set_exists"
+}
+if (!exists(a)) {
+    show: "bad"
+}
+string p = "` + missing + `"
+if (!exists(p)) {
+    show: "str_missing"
+}
+if (exists(p)) {
+    show: "bad2"
+}
+create: ` + missing + `
+if (exists(p)) {
+    show: "created"
+}
+`
+	got := compileAndRun(t, src, "")
+	want := "set_exists\nstr_missing\ncreated\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

@@ -15,6 +15,7 @@ const (
 	TokenColon
 	TokenEqual
 	TokenEqEq
+	TokenBang
 	TokenNotEq
 	TokenLt
 	TokenLtEq
@@ -270,15 +271,26 @@ func Lex(src string) ([]Token, error) {
 			continue
 		}
 
-		if ch == '!' && i+1 < len(src) && src[i+1] == '=' {
+		if ch == '!' {
+			if i+1 < len(src) && src[i+1] == '=' {
+				tokens = append(tokens, Token{
+					Type:    TokenNotEq,
+					Literal: "!=",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
 			tokens = append(tokens, Token{
-				Type:    TokenNotEq,
-				Literal: "!=",
+				Type:    TokenBang,
+				Literal: "!",
 				Line:    line,
 				Col:     col,
 			})
-			i += 2
-			col += 2
+			i++
+			col++
 			continue
 		}
 

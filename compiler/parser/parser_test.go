@@ -449,3 +449,38 @@ func TestParseEdit(t *testing.T) {
 		t.Fatalf("unexpected edit stmt: %#v", ws)
 	}
 }
+
+func TestParseExists(t *testing.T) {
+	src := `
+if (exists(a)) {
+	show: "yes"
+} else if (!exists(b)) {
+	show: "no"
+}
+while (exists(c)) {
+	show: "loop"
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	is := prog.Statements[0].(IfStmt)
+	if is.Branches[0].Cond.Kind != "exists" || is.Branches[0].Cond.Target != "a" || is.Branches[0].Cond.Negated {
+		t.Fatalf("unexpected branch 0 cond: %#v", is.Branches[0].Cond)
+	}
+	if is.Branches[1].Cond.Kind != "exists" || is.Branches[1].Cond.Target != "b" || !is.Branches[1].Cond.Negated {
+		t.Fatalf("unexpected branch 1 cond: %#v", is.Branches[1].Cond)
+	}
+	ws := prog.Statements[1].(WhileStmt)
+	if ws.Cond.Kind != "exists" || ws.Cond.Target != "c" || ws.Cond.Negated {
+		t.Fatalf("unexpected while cond: %#v", ws.Cond)
+	}
+}

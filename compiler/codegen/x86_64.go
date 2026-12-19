@@ -532,6 +532,25 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			}
 			a.jcc(cc, instr.Label)
 
+		case ir.OpJumpIfExists:
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, pOff) // lea rsi, [rip + pOff]
+			}
+			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+			a.emit(0x31, 0xd2)                               // xor edx, edx (F_OK = 0)
+			a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d (flags = 0)
+			a.emit(0x48, 0xc7, 0xc0, 0x0d, 0x01, 0x00, 0x00) // mov rax, 269 (sys_faccessat)
+			a.emit(0x0f, 0x05)                               // syscall
+			a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+			if instr.Negated {
+				a.jcc(0x85, instr.Label) // jne
+			} else {
+				a.jcc(0x84, instr.Label) // je
+			}
+
 		case ir.OpPrintInt:
 			a.movRaxFromBss(instr.Slot * 8)
 			a.call("fn_print_int")

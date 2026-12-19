@@ -25,18 +25,23 @@ float b
 string cmd
 ```
 
-## Reassignment and Updates (`int`)
+## Reassignment and Math (`int` and `float`)
 
-Declared `int` variables can be updated using `=`, `+`, `-`, `++`, and `--`:
+Declared `int` variables can be updated using `=`, `+`, `-`, `*`, `/`, `%`, `++`, and `--`. Declared `float` variables support `=`, `+`, `-`, `*`, and `/`:
 
 ```rook
 int x = 10
-x = 25
-x = x + 5
-x = x - 2
+x = x * 2
+x = x / 4
+x = x % 3
 x++
 x--
 show: x
+
+float f = 1.5
+f = f + 2.5
+f = f * 2.0
+show: f
 ```
 
 ## Scope Rules

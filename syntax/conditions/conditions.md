@@ -28,6 +28,6 @@ if (a < 0) {
 
 ## Notes
 
-- Comparisons operate on `int` variables and integer literals.
+- Comparisons operate on `int` or `float` variables and numeric literals.
 - You can chain as many `else if` branches as needed.
 - `if` blocks can be nested and used inside any loop (`loop(n)`, `for`, `while`, `do ... while`).

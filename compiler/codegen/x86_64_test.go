@@ -297,3 +297,46 @@ run(cmd)
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestMathFloatAndBreakContinue(t *testing.T) {
+	src := `
+int a = 7
+a = a * 3
+show: a
+a = a / 4
+show: a
+a = a % 3
+show: a
+
+float f = 1.5
+f = f + 2.5
+show: f
+f = f * 2.0
+show: f
+f = f / 4.0
+show: f
+f = f - 0.5
+show: f
+
+if (f > 1.0) {
+    show: "gt"
+} else {
+    show: "le"
+}
+
+for (int i = 0; i < 6; i++) {
+    if (i == 1) {
+        continue
+    }
+    if (i == 4) {
+        break
+    }
+    show: i
+}
+`
+	got := compileAndRun(t, src, "")
+	want := "21\n5\n2\n4.0\n8.0\n2.0\n1.5\ngt\n0\n2\n3\n"
+	if got != want {
+		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
+	}
+}

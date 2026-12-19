@@ -24,6 +24,7 @@ const (
 	TokenPlusPlus
 	TokenMinus
 	TokenMinusMinus
+	TokenPercent
 	TokenLParen
 	TokenRParen
 	TokenLBrace
@@ -345,6 +346,13 @@ func Lex(src string) ([]Token, error) {
 				Line:    line,
 				Col:     col,
 			})
+			i++
+			col++
+			continue
+		}
+
+		if ch == '%' {
+			tokens = append(tokens, Token{Type: TokenPercent, Literal: "%", Line: line, Col: col})
 			i++
 			col++
 			continue

@@ -27,17 +27,19 @@ type Stmt interface {
 	stmtNode()
 }
 
-// IntOperand represents either an integer literal or an integer variable name.
+// IntOperand represents an integer literal, float literal, or variable name.
 type IntOperand struct {
-	IsVar   bool
-	VarName string
-	Imm     int64
+	IsVar    bool
+	IsFloat  bool
+	VarName  string
+	Imm      int64
+	FloatImm float64
 }
 
-// IntExpr represents `<left>` or `<left> (+|-) <right>`.
+// IntExpr represents `<left>` or `<left> (+|-|*|/|%) <right>`.
 type IntExpr struct {
 	Left  IntOperand
-	Op    string // "", "+", or "-"
+	Op    string // "", "+", "-", "*", "/", "%"
 	Right IntOperand
 }
 
@@ -217,6 +219,22 @@ type TakeCallStmt struct {
 
 func (TakeCallStmt) stmtNode() {}
 
+// BreakStmt represents `break`.
+type BreakStmt struct {
+	Line int
+	Col  int
+}
+
+func (BreakStmt) stmtNode() {}
+
+// ContinueStmt represents `continue`.
+type ContinueStmt struct {
+	Line int
+	Col  int
+}
+
+func (ContinueStmt) stmtNode() {}
+
 // LetStmt represents `let(name) { include { ... } }`.
 type LetStmt struct {
 	Name     string
@@ -344,11 +362,22 @@ func (p *parser) parseIntOperand() (IntOperand, error) {
 		}
 		return IntOperand{IsVar: false, Imm: v}, nil
 	}
+	if tok.Type == lexer.TokenFloat {
+		p.next()
+		v, err := strconv.ParseFloat(tok.Literal, 64)
+		if err != nil {
+			return IntOperand{}, fmt.Errorf("line %d:%d: invalid float %q: %v", tok.Line, tok.Col, tok.Literal, err)
+		}
+		if neg {
+			v = -v
+		}
+		return IntOperand{IsFloat: true, FloatImm: v}, nil
+	}
 	if tok.Type == lexer.TokenIdent && !neg {
 		p.next()
 		return IntOperand{IsVar: true, VarName: tok.Literal}, nil
 	}
-	return IntOperand{}, fmt.Errorf("line %d:%d: expected integer or variable, got %q", tok.Line, tok.Col, tok.Literal)
+	return IntOperand{}, fmt.Errorf("line %d:%d: expected number or variable, got %q", tok.Line, tok.Col, tok.Literal)
 }
 
 func (p *parser) parseIntExpr() (IntExpr, error) {
@@ -357,7 +386,8 @@ func (p *parser) parseIntExpr() (IntExpr, error) {
 		return IntExpr{}, err
 	}
 	opTok := p.peek()
-	if opTok.Type == lexer.TokenPlus || opTok.Type == lexer.TokenMinus {
+	switch opTok.Type {
+	case lexer.TokenPlus, lexer.TokenMinus, lexer.TokenStar, lexer.TokenSlash, lexer.TokenPercent:
 		p.next()
 		right, err := p.parseIntOperand()
 		if err != nil {
@@ -622,6 +652,18 @@ func (p *parser) parseStmt() (Stmt, error) {
 
 	case "if":
 		return p.parseIf(tok)
+
+	case "break":
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return BreakStmt{Line: tok.Line, Col: tok.Col}, nil
+
+	case "continue":
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return ContinueStmt{Line: tok.Line, Col: tok.Col}, nil
 
 	case "do":
 		body, err := p.parseBraceBlock()

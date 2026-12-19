@@ -250,7 +250,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	bssSize := uint64(cmdBufOff + numCmdBufs*256)
 
-	var needPrintInt, needPrintFloat, needTakeInt, needTakeFloat, needRun, needTakeRun bool
+	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -258,6 +258,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpPrintFloat:
 			needPrintFloat = true
 			needPrintInt = true
+		case ir.OpPrintString:
+			needPrintString = true
 		case ir.OpTakeInt:
 			needTakeInt = true
 		case ir.OpTakeFloat:
@@ -326,6 +328,23 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			roOff := a.addRodataU64(math.Float64bits(instr.FloatVal))
 			a.movsdXmm0FromRodata(roOff)
 			a.movsdBssFromXmm0(instr.Slot * 8)
+
+		case ir.OpStoreString:
+			s := instr.Text
+			if len(s) > 255 {
+				s = s[:255]
+			}
+			strBytes := append([]byte(s), 0)
+			roOff := a.addRodata(strBytes)
+			a.leaRodata(0x35, roOff)                   // lea rsi, [rip + roOff]
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + buf]
+			a.emit(0x48, 0xc7, 0xc1)                   // mov rcx, len
+			a.emitU32(uint32(len(strBytes)))
+			a.emit(0xfc, 0xf3, 0xa4) // cld; rep movsb
+
+		case ir.OpPrintString:
+			a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + buf]
+			a.call("fn_print_string")
 
 		case ir.OpAssignInt:
 			a.loadRax(instr.Left)
@@ -403,6 +422,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needPrintFloat {
 		emitPrintFloatHelper(a, outBufOff)
+	}
+	if needPrintString {
+		emitPrintStringHelper(a)
 	}
 	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)
@@ -874,5 +896,33 @@ func emitRunCmdHelper(a *asm, envpOff int, runArgvOff int) {
 	a.emit(0x0f, 0x05)
 
 	a.label("rc_done")
+	a.emit(0xc3)
+}
+
+func emitPrintStringHelper(a *asm) {
+	nlOff := a.addRodata([]byte{'\n'})
+
+	a.label("fn_print_string")
+	// rsi = null-terminated string ptr
+	a.emit(0x48, 0x31, 0xd2) // xor rdx, rdx
+	a.label("ps_len_loop")
+	a.emit(0x80, 0x3c, 0x16, 0x00) // cmp byte [rsi + rdx], 0
+	a.jcc(0x84, "ps_write")        // je ps_write
+	a.emit(0x48, 0xff, 0xc2)       // inc rdx
+	a.jmp("ps_len_loop")
+
+	a.label("ps_write")
+	a.emit(0x48, 0x85, 0xd2) // test rdx, rdx
+	a.jcc(0x84, "ps_nl")     // jz ps_nl
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	a.label("ps_nl")
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, nlOff)
+	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
 	a.emit(0xc3)
 }

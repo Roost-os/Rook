@@ -289,3 +289,32 @@ loop(2) {
 		t.Fatalf("unexpected take: a.cli(): %#v", tc2)
 	}
 }
+
+func TestParseStringVar(t *testing.T) {
+	src := `
+string name = "arch"
+string empty
+take: empty
+show: name
+run(empty)
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 5 {
+		t.Fatalf("got %d statements, want 5", len(prog.Statements))
+	}
+	d0 := prog.Statements[0].(DeclStmt)
+	if d0.Type != TypeString || d0.Name != "name" || d0.StrVal != "arch" {
+		t.Fatalf("unexpected decl[0]: %#v", d0)
+	}
+	r := prog.Statements[4].(RunStmt)
+	if !r.IsVar || r.VarName != "empty" {
+		t.Fatalf("unexpected run stmt: %#v", r)
+	}
+}

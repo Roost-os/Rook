@@ -21,9 +21,11 @@ const (
 	OpTakeRun
 	OpStoreInt
 	OpStoreFloat
+	OpStoreString
 	OpAssignInt
 	OpPrintInt
 	OpPrintFloat
+	OpPrintString
 	OpTakeInt
 	OpTakeFloat
 	OpLabel
@@ -160,6 +162,16 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if _, exists := l.vars[s.Name]; exists {
 				return fmt.Errorf("line %d:%d: variable %q already declared", s.Line, s.Col, s.Name)
 			}
+			if s.Type == parser.TypeString {
+				bufIdx := l.allocCmdBuf()
+				l.vars[s.Name] = varSym{typ: s.Type, slot: bufIdx}
+				l.mod.Instrs = append(l.mod.Instrs, Instr{
+					Op:     OpStoreString,
+					CmdBuf: bufIdx,
+					Text:   s.StrVal,
+				})
+				continue
+			}
 			slot := l.mod.NumSlots
 			l.mod.NumSlots++
 			l.vars[s.Name] = varSym{typ: s.Type, slot: slot}
@@ -216,16 +228,33 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if !ok {
 				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.VarName)
 			}
-			if sym.typ == parser.TypeInt {
+			switch sym.typ {
+			case parser.TypeInt:
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintInt, Slot: sym.slot})
-			} else {
+			case parser.TypeFloat:
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintFloat, Slot: sym.slot})
+			case parser.TypeString:
+				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintString, CmdBuf: sym.slot})
 			}
 
 		case parser.RunStmt:
+			if !s.IsVar {
+				l.mod.Instrs = append(l.mod.Instrs, Instr{
+					Op:   OpRun,
+					Text: s.Cmd,
+				})
+				continue
+			}
+			sym, ok := l.vars[s.VarName]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.VarName)
+			}
+			if sym.typ != parser.TypeString {
+				return fmt.Errorf("line %d:%d: run variable %q must be string", s.Line, s.Col, s.VarName)
+			}
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
-				Op:   OpRun,
-				Text: s.Cmd,
+				Op:     OpRunDynamic,
+				CmdBuf: sym.slot,
 			})
 
 		case parser.RunDynamicStmt:
@@ -247,10 +276,13 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if !ok {
 				return fmt.Errorf("line %d:%d: undeclared variable %q (declare it first with int or float)", s.Line, s.Col, s.VarName)
 			}
-			if sym.typ == parser.TypeInt {
+			switch sym.typ {
+			case parser.TypeInt:
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpTakeInt, Slot: sym.slot})
-			} else {
+			case parser.TypeFloat:
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpTakeFloat, Slot: sym.slot})
+			case parser.TypeString:
+				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpTakeRun, CmdBuf: sym.slot})
 			}
 
 		case parser.LoopStmt:
@@ -760,6 +792,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:
 			fmt.Fprintf(&sb, "%04d: STORE_FLOAT slot[%d] = %v\n", i, instr.Slot, instr.FloatVal)
+		case OpStoreString:
+			fmt.Fprintf(&sb, "%04d: STORE_STRING buf[%d] = %q\n", i, instr.CmdBuf, instr.Text)
 		case OpAssignInt:
 			if instr.BinOp == "" {
 				fmt.Fprintf(&sb, "%04d: ASSIGN slot[%d] = %s\n", i, instr.Slot, formatOperand(instr.Left))
@@ -770,6 +804,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: PRINT_INT slot[%d]\n", i, instr.Slot)
 		case OpPrintFloat:
 			fmt.Fprintf(&sb, "%04d: PRINT_FLOAT slot[%d]\n", i, instr.Slot)
+		case OpPrintString:
+			fmt.Fprintf(&sb, "%04d: PRINT_STRING buf[%d]\n", i, instr.CmdBuf)
 		case OpTakeInt:
 			fmt.Fprintf(&sb, "%04d: TAKE_INT slot[%d]\n", i, instr.Slot)
 		case OpTakeFloat:

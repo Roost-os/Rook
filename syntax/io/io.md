@@ -34,17 +34,20 @@ show: b
 
 ### Reading into Variables
 
-`take:` reads one line from `stdin`, parses it according to the variable's declared type (`int` or `float`), and stores the result in that variable. Spaces around `:` are optional.
+`take:` reads one line from `stdin`, parses it according to the variable's declared type (`int`, `float`, or `string`), and stores the result in that variable. Spaces around `:` are optional.
 
 ```rook
 int a
 float b
+string name
 
 take: a
 take :b
+take: name
 
 show: a
 show: b
+show: name
 ```
 
 - The variable must be declared before calling `take:`.

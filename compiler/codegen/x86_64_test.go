@@ -340,3 +340,26 @@ for (int i = 0; i < 6; i++) {
 		t.Fatalf("got output:\n%q\nwant:\n%q", got, want)
 	}
 }
+
+func TestCreateFile(t *testing.T) {
+	dir := t.TempDir()
+	nestedPath := filepath.Join(dir, "sub", "dir", "features.txt")
+	varPath := filepath.Join(dir, "from_var.txt")
+
+	src := `
+create: ` + nestedPath + `
+string p = "` + varPath + `"
+create: p
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("unexpected output: %q", got)
+	}
+	if _, err := os.Stat(nestedPath); err != nil {
+		t.Fatalf("expected %s to exist: %v", nestedPath, err)
+	}
+	if _, err := os.Stat(varPath); err != nil {
+		t.Fatalf("expected %s to exist: %v", varPath, err)
+	}
+}

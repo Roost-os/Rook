@@ -88,6 +88,16 @@ type TakeRunStmt struct {
 
 func (TakeRunStmt) stmtNode() {}
 
+// CreateStmt represents `create: /path/to/file.txt` or `create: strVar`.
+type CreateStmt struct {
+	Path     string
+	MaybeVar bool
+	Line     int
+	Col      int
+}
+
+func (CreateStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -504,6 +514,37 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return stmt, nil
 		}
 		return nil, fmt.Errorf("line %d:%d: expected ':' or '(' after 'run'", tok.Line, tok.Col)
+
+	case "create":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'create'", tok.Line, tok.Col)
+		}
+		p.next()
+		cur := p.peek()
+		if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+			p.next()
+			if err := p.expectEndOfStmt(); err != nil {
+				return nil, err
+			}
+			return CreateStmt{Path: cur.Literal, Line: tok.Line, Col: tok.Col}, nil
+		}
+		var sb strings.Builder
+		tokCount := 0
+		singleIdent := false
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+				break
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+			tokCount++
+			singleIdent = tokCount == 1 && t.Type == lexer.TokenIdent
+		}
+		if sb.Len() == 0 {
+			return nil, fmt.Errorf("line %d:%d: expected file path after 'create:'", tok.Line, tok.Col)
+		}
+		return CreateStmt{Path: sb.String(), MaybeVar: singleIdent, Line: tok.Line, Col: tok.Col}, nil
 
 	case "take":
 		if p.peek().Type != lexer.TokenColon {

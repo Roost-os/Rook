@@ -348,3 +348,31 @@ for (int i = 0; i < 5; i++) {
 		t.Fatalf("got %d statements, want 7", len(prog.Statements))
 	}
 }
+
+func TestParseCreate(t *testing.T) {
+	src := `
+create: /tmp/rook-test/features.txt
+create: "/tmp/rook-test/other.txt"
+string p = "/tmp/rook-test/var.txt"
+create: p
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 4 {
+		t.Fatalf("got %d statements, want 4", len(prog.Statements))
+	}
+	c0 := prog.Statements[0].(CreateStmt)
+	if c0.Path != "/tmp/rook-test/features.txt" || c0.MaybeVar {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c3 := prog.Statements[3].(CreateStmt)
+	if c3.Path != "p" || !c3.MaybeVar {
+		t.Fatalf("unexpected c3: %#v", c3)
+	}
+}

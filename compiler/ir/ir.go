@@ -19,6 +19,8 @@ const (
 	OpRun
 	OpRunDynamic
 	OpTakeRun
+	OpCreateFile
+	OpCreateFileVar
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -384,6 +386,24 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
 				Op:     OpTakeRun,
 				CmdBuf: l.activeCmdBuf,
+			})
+
+		case parser.CreateStmt:
+			if s.MaybeVar {
+				if sym, ok := l.vars[s.Path]; ok {
+					if sym.typ != parser.TypeString {
+						return fmt.Errorf("line %d:%d: create path variable %q must be string", s.Line, s.Col, s.Path)
+					}
+					l.mod.Instrs = append(l.mod.Instrs, Instr{
+						Op:     OpCreateFileVar,
+						CmdBuf: sym.slot,
+					})
+					continue
+				}
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:   OpCreateFile,
+				Text: s.Path,
 			})
 
 		case parser.TakeStmt:
@@ -880,6 +900,10 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: RUN_DYNAMIC\n", i)
 		case OpTakeRun:
 			fmt.Fprintf(&sb, "%04d: TAKE_RUN\n", i)
+		case OpCreateFile:
+			fmt.Fprintf(&sb, "%04d: CREATE_FILE %q\n", i, instr.Text)
+		case OpCreateFileVar:
+			fmt.Fprintf(&sb, "%04d: CREATE_FILE_VAR buf[%d]\n", i, instr.CmdBuf)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

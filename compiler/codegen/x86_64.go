@@ -279,9 +279,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	if numCmdBufs < 1 {
 		numCmdBufs = 1
 	}
-	bssSize := uint64(cmdBufOff + numCmdBufs*256)
+	pathBufOff := cmdBufOff + numCmdBufs*256
+	bssSize := uint64(pathBufOff + 256)
 
-	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun bool
+	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -299,6 +300,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needRun = true
 		case ir.OpTakeRun:
 			needTakeRun = true
+		case ir.OpCreateFile, ir.OpCreateFileVar:
+			needCreateFile = true
 		}
 	}
 
@@ -348,6 +351,16 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.leaBss(0x1d, cmdBufOff+instr.CmdBuf*256) // lea rbx, [rip + cmdBuf]
 			a.emit(0x49, 0xc7, 0xc3, 0xff, 0, 0, 0)
 			a.call("fn_read_line_into")
+
+		case ir.OpCreateFile:
+			pBytes := append([]byte(instr.Text), 0)
+			pOff := a.addRodata(pBytes)
+			a.leaRodata(0x05, pOff) // lea rax, [rip + pOff]
+			a.call("fn_create_file")
+
+		case ir.OpCreateFileVar:
+			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + buf]
+			a.call("fn_create_file")
 
 		case ir.OpStoreInt:
 			// mov rax, imm64
@@ -512,6 +525,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)
+	}
+	if needCreateFile {
+		emitCreateFileHelper(a, pathBufOff)
 	}
 	if needTakeInt {
 		emitTakeIntHelper(a, inBufOff)
@@ -1008,5 +1024,68 @@ func emitPrintStringHelper(a *asm) {
 	a.leaRodata(0x35, nlOff)
 	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0)
 	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+}
+
+// emitCreateFileHelper emits fn_create_file(rax = pathPtr):
+// creates any missing parent directories via sys_mkdirat, then creates/opens the file.
+func emitCreateFileHelper(a *asm, pathBufOff int) {
+	a.label("fn_create_file")
+	// Copy up to 255 bytes from [rax] into pathBuf
+	a.leaBss(0x1d, pathBufOff) // lea rbx, [rip + pathBuf]
+	a.emit(0x48, 0x31, 0xc9)   // xor rcx, rcx
+	a.label("cf_copy")
+	a.emit(0x48, 0x81, 0xf9, 0xff, 0, 0, 0) // cmp rcx, 255
+	a.jcc(0x8d, "cf_copy_end")              // jge cf_copy_end
+	a.emit(0x8a, 0x14, 0x08)                // mov dl, [rax + rcx]
+	a.emit(0x88, 0x14, 0x0b)                // mov [rbx + rcx], dl
+	a.emit(0x84, 0xd2)                      // test dl, dl
+	a.jcc(0x84, "cf_mkdir_prep")            // jz cf_mkdir_prep
+	a.emit(0x48, 0xff, 0xc1)                // inc rcx
+	a.jmp("cf_copy")
+	a.label("cf_copy_end")
+	a.emit(0xc6, 0x04, 0x0b, 0x00) // mov byte [rbx + rcx], 0
+
+	a.label("cf_mkdir_prep")
+	// Walk rcx from 1 (skip leading '/' if any)
+	a.emit(0x48, 0xc7, 0xc1, 0x01, 0, 0, 0) // mov rcx, 1
+	a.label("cf_mkdir_loop")
+	a.emit(0x8a, 0x14, 0x0b) // mov dl, [rbx + rcx]
+	a.emit(0x84, 0xd2)       // test dl, dl
+	a.jcc(0x84, "cf_open")   // jz cf_open
+	a.emit(0x80, 0xfa, 0x2f) // cmp dl, '/'
+	a.jcc(0x85, "cf_next")   // jne cf_next
+
+	// Temporarily null-terminate at '/' and call sys_mkdirat(AT_FDCWD, pathBuf, 0755)
+	a.emit(0xc6, 0x04, 0x0b, 0x00)                   // mov byte [rbx + rcx], 0
+	a.emit(0x51)                                     // push rcx
+	a.emit(0x53)                                     // push rbx
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x48, 0x89, 0xde)                         // mov rsi, rbx
+	a.emit(0x48, 0xc7, 0xc2, 0xed, 0x01, 0, 0)       // mov rdx, 0755
+	a.emit(0x48, 0xc7, 0xc0, 0x02, 0x01, 0, 0)       // mov rax, 258 (sys_mkdirat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x5b)                                     // pop rbx
+	a.emit(0x59)                                     // pop rcx
+	a.emit(0xc6, 0x04, 0x0b, 0x2f)                   // mov byte [rbx + rcx], '/'
+
+	a.label("cf_next")
+	a.emit(0x48, 0xff, 0xc1) // inc rcx
+	a.jmp("cf_mkdir_loop")
+
+	a.label("cf_open")
+	// sys_openat(AT_FDCWD, pathBuf, O_WRONLY|O_CREAT, 0644)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x48, 0x89, 0xde)                         // mov rsi, rbx
+	a.emit(0x48, 0xc7, 0xc2, 0x41, 0, 0, 0)          // mov rdx, 0x41 (O_WRONLY|O_CREAT)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x8c, "cf_ret")                            // jl cf_ret
+	a.emit(0x48, 0x89, 0xc7)                         // mov rdi, rax
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0)          // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.label("cf_ret")
 	a.emit(0xc3)
 }

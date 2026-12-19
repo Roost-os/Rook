@@ -318,3 +318,33 @@ run(empty)
 		t.Fatalf("unexpected run stmt: %#v", r)
 	}
 }
+
+func TestParseMathFloatAndBreakContinue(t *testing.T) {
+	src := `
+int a = 10
+a = a * 2
+a = a / 4
+a = a % 3
+float f = 1.5
+f = f + 2.5
+for (int i = 0; i < 5; i++) {
+    if (i == 1) {
+        continue
+    }
+    if (i == 3) {
+        break
+    }
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 7 {
+		t.Fatalf("got %d statements, want 7", len(prog.Statements))
+	}
+}

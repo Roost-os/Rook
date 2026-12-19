@@ -71,3 +71,19 @@ do {
 
 - The trailing `;` after `while (cond)` is optional.
 - Even if the condition is initially false, the body runs once.
+
+## `break` and `continue`
+
+Use `break` to exit a loop early, and `continue` to skip to the next iteration (works in `loop(n)`, `for`, `while`, and `do ... while`):
+
+```rook
+for (int i = 0; i < 6; i++) {
+    if (i == 1) {
+        continue
+    }
+    if (i == 4) {
+        break
+    }
+    show: i
+}
+```

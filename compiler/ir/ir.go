@@ -23,6 +23,7 @@ const (
 	OpStoreFloat
 	OpStoreString
 	OpAssignInt
+	OpAssignFloat
 	OpPrintInt
 	OpPrintFloat
 	OpPrintString
@@ -31,14 +32,17 @@ const (
 	OpLabel
 	OpJump
 	OpJumpIf
+	OpJumpIfFloat
 	OpExit
 )
 
-// Operand represents either an integer slot or an immediate integer value.
+// Operand represents an int/float slot or immediate literal.
 type Operand struct {
-	IsVar bool
-	Slot  int
-	Imm   int64
+	IsVar    bool
+	IsFloat  bool
+	Slot     int
+	Imm      int64
+	FloatImm float64
 }
 
 // Instr is a single backend-independent IR instruction.
@@ -81,6 +85,11 @@ type boundFunc struct {
 	cmdBuf int
 }
 
+type loopLabels struct {
+	breakLbl    string
+	continueLbl string
+}
+
 type lowerer struct {
 	mod           *Module
 	vars          map[string]varSym
@@ -93,6 +102,7 @@ type lowerer struct {
 	labelSeq      *int
 	visiting      map[string]bool
 	visitingFuncs map[string]bool
+	loopStack     []loopLabels
 }
 
 func (l *lowerer) newLabel(prefix string) string {
@@ -123,6 +133,9 @@ func (l *lowerer) ensureCmdBuf(idx int) {
 }
 
 func (l *lowerer) resolveIntOp(op parser.IntOperand, line, col int) (Operand, error) {
+	if op.IsFloat {
+		return Operand{}, fmt.Errorf("line %d:%d: expected integer, got float", line, col)
+	}
 	if !op.IsVar {
 		return Operand{IsVar: false, Imm: op.Imm}, nil
 	}
@@ -134,6 +147,84 @@ func (l *lowerer) resolveIntOp(op parser.IntOperand, line, col int) (Operand, er
 		return Operand{}, fmt.Errorf("line %d:%d: variable %q must be int", line, col, op.VarName)
 	}
 	return Operand{IsVar: true, Slot: sym.slot}, nil
+}
+
+func (l *lowerer) isFloatOperand(op parser.IntOperand) bool {
+	if op.IsFloat {
+		return true
+	}
+	if op.IsVar {
+		if sym, ok := l.vars[op.VarName]; ok && sym.typ == parser.TypeFloat {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *lowerer) resolveFloatOp(op parser.IntOperand, line, col int) (Operand, error) {
+	if op.IsFloat {
+		return Operand{IsFloat: true, FloatImm: op.FloatImm}, nil
+	}
+	if !op.IsVar {
+		return Operand{IsFloat: true, FloatImm: float64(op.Imm)}, nil
+	}
+	sym, ok := l.vars[op.VarName]
+	if !ok {
+		return Operand{}, fmt.Errorf("line %d:%d: undeclared variable %q", line, col, op.VarName)
+	}
+	if sym.typ != parser.TypeFloat {
+		return Operand{}, fmt.Errorf("line %d:%d: cannot mix int variable %q in float expression", line, col, op.VarName)
+	}
+	return Operand{IsVar: true, IsFloat: true, Slot: sym.slot}, nil
+}
+
+func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
+	op := cond.Op
+	if negate {
+		op = negateCond(op)
+	}
+	if l.isFloatOperand(cond.Left) || l.isFloatOperand(cond.Right) {
+		left, err := l.resolveFloatOp(cond.Left, line, col)
+		if err != nil {
+			return err
+		}
+		right, err := l.resolveFloatOp(cond.Right, line, col)
+		if err != nil {
+			return err
+		}
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:    OpJumpIfFloat,
+			Left:  left,
+			Cond:  op,
+			Right: right,
+			Label: label,
+		})
+		return nil
+	}
+	left, err := l.resolveIntOp(cond.Left, line, col)
+	if err != nil {
+		return err
+	}
+	right, err := l.resolveIntOp(cond.Right, line, col)
+	if err != nil {
+		return err
+	}
+	l.mod.Instrs = append(l.mod.Instrs, Instr{
+		Op:    OpJumpIf,
+		Left:  left,
+		Cond:  op,
+		Right: right,
+		Label: label,
+	})
+	return nil
+}
+
+func (l *lowerer) pushLoop(breakLbl, continueLbl string) {
+	l.loopStack = append(l.loopStack, loopLabels{breakLbl: breakLbl, continueLbl: continueLbl})
+}
+
+func (l *lowerer) popLoop() {
+	l.loopStack = l.loopStack[:len(l.loopStack)-1]
 }
 
 func negateCond(cond string) string {
@@ -194,8 +285,32 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if !ok {
 				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.Name)
 			}
+			if sym.typ == parser.TypeFloat {
+				if s.Expr.Op == "%" {
+					return fmt.Errorf("line %d:%d: modulo '%%' is only supported on int", s.Line, s.Col)
+				}
+				left, err := l.resolveFloatOp(s.Expr.Left, s.Line, s.Col)
+				if err != nil {
+					return err
+				}
+				var right Operand
+				if s.Expr.Op != "" {
+					right, err = l.resolveFloatOp(s.Expr.Right, s.Line, s.Col)
+					if err != nil {
+						return err
+					}
+				}
+				l.mod.Instrs = append(l.mod.Instrs, Instr{
+					Op:    OpAssignFloat,
+					Slot:  sym.slot,
+					Left:  left,
+					BinOp: s.Expr.Op,
+					Right: right,
+				})
+				continue
+			}
 			if sym.typ != parser.TypeInt {
-				return fmt.Errorf("line %d:%d: assignment only supported on int variables (%q)", s.Line, s.Col, s.Name)
+				return fmt.Errorf("line %d:%d: assignment only supported on int and float variables (%q)", s.Line, s.Col, s.Name)
 			}
 			left, err := l.resolveIntOp(s.Expr.Left, s.Line, s.Col)
 			if err != nil {
@@ -297,6 +412,7 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Instr{Op: OpAssignInt, Slot: limitSlot, Left: countOp},
 			)
 			startLbl := l.newLabel("loop_start")
+			stepLbl := l.newLabel("loop_step")
 			endLbl := l.newLabel("loop_end")
 			l.mod.Instrs = append(l.mod.Instrs,
 				Instr{Op: OpLabel, Label: startLbl},
@@ -308,10 +424,13 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					Label: endLbl,
 				},
 			)
+			l.pushLoop(endLbl, stepLbl)
 			if err := l.lowerStmts(s.Body); err != nil {
 				return err
 			}
+			l.popLoop()
 			l.mod.Instrs = append(l.mod.Instrs,
+				Instr{Op: OpLabel, Label: stepLbl},
 				Instr{
 					Op:    OpAssignInt,
 					Slot:  counterSlot,
@@ -330,37 +449,25 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			}
 			if s.Init != nil {
 				if decl, ok := s.Init.(parser.DeclStmt); ok {
-					// Allow for-loop init to declare a loop-scoped variable even if
-					// an earlier for-loop used the same name.
 					delete(l.vars, decl.Name)
 				}
 				if err := l.lowerStmts([]parser.Stmt{s.Init}); err != nil {
 					return err
 				}
 			}
-			left, err := l.resolveIntOp(s.Cond.Left, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
-			right, err := l.resolveIntOp(s.Cond.Right, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
 			startLbl := l.newLabel("cfor_start")
+			stepLbl := l.newLabel("cfor_step")
 			endLbl := l.newLabel("cfor_end")
-			l.mod.Instrs = append(l.mod.Instrs,
-				Instr{Op: OpLabel, Label: startLbl},
-				Instr{
-					Op:    OpJumpIf,
-					Left:  left,
-					Cond:  negateCond(s.Cond.Op),
-					Right: right,
-					Label: endLbl,
-				},
-			)
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: startLbl})
+			if err := l.emitCondJump(s.Cond, endLbl, true, s.Line, s.Col); err != nil {
+				return err
+			}
+			l.pushLoop(endLbl, stepLbl)
 			if err := l.lowerStmts(s.Body); err != nil {
 				return err
 			}
+			l.popLoop()
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: stepLbl})
 			if s.Step != nil {
 				if err := l.lowerStmts([]parser.Stmt{s.Step}); err != nil {
 					return err
@@ -394,6 +501,7 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Instr{Op: OpAssignInt, Slot: limitSlot, Left: endOp},
 			)
 			startLbl := l.newLabel("for_start")
+			stepLbl := l.newLabel("for_step")
 			endLbl := l.newLabel("for_end")
 			l.mod.Instrs = append(l.mod.Instrs,
 				Instr{Op: OpLabel, Label: startLbl},
@@ -405,10 +513,13 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					Label: endLbl,
 				},
 			)
+			l.pushLoop(endLbl, stepLbl)
 			if err := l.lowerStmts(s.Body); err != nil {
 				return err
 			}
+			l.popLoop()
 			l.mod.Instrs = append(l.mod.Instrs,
+				Instr{Op: OpLabel, Label: stepLbl},
 				Instr{
 					Op:    OpAssignInt,
 					Slot:  sym.slot,
@@ -421,79 +532,57 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			)
 
 		case parser.WhileStmt:
-			left, err := l.resolveIntOp(s.Cond.Left, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
-			right, err := l.resolveIntOp(s.Cond.Right, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
 			startLbl := l.newLabel("while_start")
 			endLbl := l.newLabel("while_end")
-			l.mod.Instrs = append(l.mod.Instrs,
-				Instr{Op: OpLabel, Label: startLbl},
-				Instr{
-					Op:    OpJumpIf,
-					Left:  left,
-					Cond:  negateCond(s.Cond.Op),
-					Right: right,
-					Label: endLbl,
-				},
-			)
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: startLbl})
+			if err := l.emitCondJump(s.Cond, endLbl, true, s.Line, s.Col); err != nil {
+				return err
+			}
+			l.pushLoop(endLbl, startLbl)
 			if err := l.lowerStmts(s.Body); err != nil {
 				return err
 			}
+			l.popLoop()
 			l.mod.Instrs = append(l.mod.Instrs,
 				Instr{Op: OpJump, Label: startLbl},
 				Instr{Op: OpLabel, Label: endLbl},
 			)
 
 		case parser.DoWhileStmt:
-			left, err := l.resolveIntOp(s.Cond.Left, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
-			right, err := l.resolveIntOp(s.Cond.Right, s.Line, s.Col)
-			if err != nil {
-				return err
-			}
 			startLbl := l.newLabel("dowhile_start")
+			condLbl := l.newLabel("dowhile_cond")
+			endLbl := l.newLabel("dowhile_end")
 			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: startLbl})
+			l.pushLoop(endLbl, condLbl)
 			if err := l.lowerStmts(s.Body); err != nil {
 				return err
 			}
-			l.mod.Instrs = append(l.mod.Instrs,
-				Instr{
-					Op:    OpJumpIf,
-					Left:  left,
-					Cond:  s.Cond.Op,
-					Right: right,
-					Label: startLbl,
-				},
-			)
+			l.popLoop()
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: condLbl})
+			if err := l.emitCondJump(s.Cond, startLbl, false, s.Line, s.Col); err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: endLbl})
+
+		case parser.BreakStmt:
+			if len(l.loopStack) == 0 {
+				return fmt.Errorf("line %d:%d: 'break' used outside of a loop", s.Line, s.Col)
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpJump, Label: l.loopStack[len(l.loopStack)-1].breakLbl})
+
+		case parser.ContinueStmt:
+			if len(l.loopStack) == 0 {
+				return fmt.Errorf("line %d:%d: 'continue' used outside of a loop", s.Line, s.Col)
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpJump, Label: l.loopStack[len(l.loopStack)-1].continueLbl})
 
 		case parser.IfStmt:
 			endLbl := l.newLabel("if_end")
 			for _, br := range s.Branches {
-				left, err := l.resolveIntOp(br.Cond.Left, s.Line, s.Col)
-				if err != nil {
-					return err
-				}
-				right, err := l.resolveIntOp(br.Cond.Right, s.Line, s.Col)
-				if err != nil {
-					return err
-				}
 				nextLbl := l.newLabel("if_next")
-				l.mod.Instrs = append(l.mod.Instrs,
-					Instr{
-						Op:    OpJumpIf,
-						Left:  left,
-						Cond:  negateCond(br.Cond.Op),
-						Right: right,
-						Label: nextLbl,
-					},
-				)
+				if err := l.emitCondJump(br.Cond, nextLbl, true, s.Line, s.Col); err != nil {
+					return err
+				}
 				if err := l.lowerStmts(br.Body); err != nil {
 					return err
 				}
@@ -772,6 +861,9 @@ func formatOperand(op Operand) string {
 	if op.IsVar {
 		return fmt.Sprintf("slot[%d]", op.Slot)
 	}
+	if op.IsFloat {
+		return fmt.Sprintf("%v", op.FloatImm)
+	}
 	return fmt.Sprintf("%d", op.Imm)
 }
 
@@ -800,6 +892,12 @@ func Format(mod *Module) string {
 			} else {
 				fmt.Fprintf(&sb, "%04d: ASSIGN slot[%d] = %s %s %s\n", i, instr.Slot, formatOperand(instr.Left), instr.BinOp, formatOperand(instr.Right))
 			}
+		case OpAssignFloat:
+			if instr.BinOp == "" {
+				fmt.Fprintf(&sb, "%04d: ASSIGN_FLOAT slot[%d] = %s\n", i, instr.Slot, formatOperand(instr.Left))
+			} else {
+				fmt.Fprintf(&sb, "%04d: ASSIGN_FLOAT slot[%d] = %s %s %s\n", i, instr.Slot, formatOperand(instr.Left), instr.BinOp, formatOperand(instr.Right))
+			}
 		case OpPrintInt:
 			fmt.Fprintf(&sb, "%04d: PRINT_INT slot[%d]\n", i, instr.Slot)
 		case OpPrintFloat:
@@ -816,6 +914,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP %s\n", i, instr.Label)
 		case OpJumpIf:
 			fmt.Fprintf(&sb, "%04d: JUMP_IF %s %s %s -> %s\n", i, formatOperand(instr.Left), instr.Cond, formatOperand(instr.Right), instr.Label)
+		case OpJumpIfFloat:
+			fmt.Fprintf(&sb, "%04d: JUMP_IF_FLOAT %s %s %s -> %s\n", i, formatOperand(instr.Left), instr.Cond, formatOperand(instr.Right), instr.Label)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
 		}

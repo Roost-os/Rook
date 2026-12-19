@@ -136,6 +136,37 @@ func (a *asm) loadRcx(op ir.Operand) {
 	a.emitU64(uint64(op.Imm))
 }
 
+func (a *asm) loadXmm0(op ir.Operand) {
+	if op.IsVar {
+		a.movsdXmm0FromBss(op.Slot * 8)
+		return
+	}
+	roOff := a.addRodataU64(math.Float64bits(op.FloatImm))
+	a.movsdXmm0FromRodata(roOff)
+}
+
+func (a *asm) movsdXmm1FromBss(bssOff int) {
+	// movsd xmm1, [rip + disp32] -> f2 0f 10 0d <disp32>
+	a.emit(0xf2, 0x0f, 0x10, 0x0d)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     bssOff,
+	})
+}
+
+func (a *asm) loadXmm1(op ir.Operand) {
+	if op.IsVar {
+		a.movsdXmm1FromBss(op.Slot * 8)
+		return
+	}
+	roOff := a.addRodataU64(math.Float64bits(op.FloatImm))
+	a.movsdXmm1FromRodata(roOff)
+}
+
 func (a *asm) movBssFromRax(bssOff int) {
 	// mov [rip + disp32], rax -> 48 89 05 <disp32>
 	a.emit(0x48, 0x89, 0x05)
@@ -355,8 +386,38 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			case "-":
 				a.loadRcx(instr.Right)
 				a.emit(0x48, 0x29, 0xc8) // sub rax, rcx
+			case "*":
+				a.loadRcx(instr.Right)
+				a.emit(0x48, 0x0f, 0xaf, 0xc1) // imul rax, rcx
+			case "/":
+				a.loadRcx(instr.Right)
+				a.emit(0x48, 0x99)       // cqo
+				a.emit(0x48, 0xf7, 0xf9) // idiv rcx
+			case "%":
+				a.loadRcx(instr.Right)
+				a.emit(0x48, 0x99)       // cqo
+				a.emit(0x48, 0xf7, 0xf9) // idiv rcx
+				a.emit(0x48, 0x89, 0xd0) // mov rax, rdx
 			}
 			a.movBssFromRax(instr.Slot * 8)
+
+		case ir.OpAssignFloat:
+			a.loadXmm0(instr.Left)
+			switch instr.BinOp {
+			case "+":
+				a.loadXmm1(instr.Right)
+				a.emit(0xf2, 0x0f, 0x58, 0xc1) // addsd xmm0, xmm1
+			case "-":
+				a.loadXmm1(instr.Right)
+				a.emit(0xf2, 0x0f, 0x5c, 0xc1) // subsd xmm0, xmm1
+			case "*":
+				a.loadXmm1(instr.Right)
+				a.emit(0xf2, 0x0f, 0x59, 0xc1) // mulsd xmm0, xmm1
+			case "/":
+				a.loadXmm1(instr.Right)
+				a.emit(0xf2, 0x0f, 0x5e, 0xc1) // divsd xmm0, xmm1
+			}
+			a.movsdBssFromXmm0(instr.Slot * 8)
 
 		case ir.OpLabel:
 			a.label(instr.Label)
@@ -384,6 +445,29 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				cc = 0x8f
 			default:
 				return nil, 0, fmt.Errorf("unsupported condition %q", instr.Cond)
+			}
+			a.jcc(cc, instr.Label)
+
+		case ir.OpJumpIfFloat:
+			a.loadXmm0(instr.Left)
+			a.loadXmm1(instr.Right)
+			a.emit(0x66, 0x0f, 0x2e, 0xc1) // ucomisd xmm0, xmm1
+			var cc byte
+			switch instr.Cond {
+			case "==":
+				cc = 0x84 // je
+			case "!=":
+				cc = 0x85 // jne
+			case "<":
+				cc = 0x82 // jb
+			case "<=":
+				cc = 0x86 // jbe
+			case ">":
+				cc = 0x87 // ja
+			case ">=":
+				cc = 0x83 // jae
+			default:
+				return nil, 0, fmt.Errorf("unsupported float condition %q", instr.Cond)
 			}
 			a.jcc(cc, instr.Label)
 

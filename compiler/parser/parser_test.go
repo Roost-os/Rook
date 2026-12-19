@@ -484,3 +484,31 @@ while (exists(c)) {
 		t.Fatalf("unexpected while cond: %#v", ws.Cond)
 	}
 }
+
+func TestParseIsRoot(t *testing.T) {
+	src := `
+if (is_root()) {
+	show: "root"
+} else if (!is_root()) {
+	show: "user"
+}
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 1 {
+		t.Fatalf("got %d statements, want 1", len(prog.Statements))
+	}
+	is := prog.Statements[0].(IfStmt)
+	if is.Branches[0].Cond.Kind != "is_root" || is.Branches[0].Cond.Negated {
+		t.Fatalf("unexpected branch 0 cond: %#v", is.Branches[0].Cond)
+	}
+	if is.Branches[1].Cond.Kind != "is_root" || !is.Branches[1].Cond.Negated {
+		t.Fatalf("unexpected branch 1 cond: %#v", is.Branches[1].Cond)
+	}
+}

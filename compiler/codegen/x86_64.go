@@ -552,6 +552,16 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.jcc(0x84, instr.Label) // je
 			}
 
+		case ir.OpJumpIfRoot:
+			a.emit(0x48, 0xc7, 0xc0, 0x6b, 0x00, 0x00, 0x00) // mov rax, 107 (sys_geteuid)
+			a.emit(0x0f, 0x05)                               // syscall
+			a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+			if instr.Negated {
+				a.jcc(0x85, instr.Label) // jne
+			} else {
+				a.jcc(0x84, instr.Label) // je
+			}
+
 		case ir.OpPrintInt:
 			a.movRaxFromBss(instr.Slot * 8)
 			a.call("fn_print_int")

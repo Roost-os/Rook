@@ -527,3 +527,22 @@ show: status
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestIsRootCheck(t *testing.T) {
+	src := `
+if (is_root()) {
+    show: "root"
+}
+if (!is_root()) {
+    show: "user"
+}
+`
+	got := compileAndRun(t, src, "")
+	want := "user\n"
+	if os.Geteuid() == 0 {
+		want = "root\n"
+	}
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

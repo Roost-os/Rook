@@ -43,9 +43,9 @@ type IntExpr struct {
 	Right IntOperand
 }
 
-// CondExpr represents `<left> (<|<=|>|>=|==|!=) <right>` or `exists(a)`.
+// CondExpr represents `<left> (<|<=|>|>=|==|!=) <right>`, `exists(a)`, or `is_root()`.
 type CondExpr struct {
-	Kind    string // "", "exists"
+	Kind    string // "", "exists", "is_root"
 	Target  string
 	Negated bool
 	Left    IntOperand
@@ -443,6 +443,22 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 	if p.peek().Type == lexer.TokenBang {
 		negated = true
 		p.next()
+	}
+	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "is_root" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
+		p.next() // consume 'is_root'
+		p.next() // consume '('
+		rp := p.next()
+		if rp.Type != lexer.TokenRParen {
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected ')' in is_root(), got %q", rp.Line, rp.Col, rp.Literal)
+		}
+		if hasParen {
+			outer := p.peek()
+			if outer.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", outer.Line, outer.Col, outer.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{Kind: "is_root", Negated: negated}, nil
 	}
 	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "exists" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
 		p.next() // consume 'exists'

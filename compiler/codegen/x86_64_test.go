@@ -507,3 +507,23 @@ if (exists(p)) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestRunStatus(t *testing.T) {
+	src := `
+show: status
+run: 'true'
+show: status
+run: 'false'
+show: status
+if (status != 0) {
+    show: "failed"
+}
+run: 'exit 42'
+show: status
+`
+	got := compileAndRun(t, src, "")
+	want := "0\n0\n1\nfailed\n42\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

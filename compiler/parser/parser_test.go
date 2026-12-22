@@ -590,3 +590,29 @@ move: srcVar --> dstVar append
 		t.Fatalf("unexpected m1: %#v", m1)
 	}
 }
+
+func TestParseCapture(t *testing.T) {
+	src := `
+capture: 'uname -r' --> kernel
+capture: cmdVar --> out
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	c0 := prog.Statements[0].(CaptureStmt)
+	if c0.Cmd != "uname -r" || c0.IsVar || c0.Target != "kernel" {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(CaptureStmt)
+	if c1.Cmd != "cmdVar" || !c1.IsVar || c1.Target != "out" {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

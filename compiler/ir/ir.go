@@ -1111,7 +1111,7 @@ func Format(mod *Module) string {
 		case OpDeleteFile:
 			fmt.Fprintf(&sb, "%04d: DELETE_FILE\n", i)
 		case OpLink:
-			fmt.Fprintf(&sb, "%04d: LINK %q -> %q\n", i, instr.Text, instr.Path)
+			fmt.Fprintf(&sb, "%04d: LINK %q --> %q\n", i, instr.Text, instr.Path)
 		case OpCopyFile:
 			fmt.Fprintf(&sb, "%04d: COPY %q --> %q append=%v\n", i, instr.Text, instr.Path, instr.Append)
 		case OpMoveFile:

@@ -515,8 +515,8 @@ if (is_root()) {
 
 func TestParseLink(t *testing.T) {
 	src := `
-link: /etc/rook/a.rk -> /tmp/a.rk
-link: srcVar -> dstVar
+link: /etc/rook/a.rk --> /tmp/a.rk
+link: srcVar --> dstVar
 `
 	tokens, err := lexer.Lex(src)
 	if err != nil {

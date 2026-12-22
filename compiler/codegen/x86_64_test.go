@@ -561,10 +561,10 @@ let(cfg) {
     include { path=` + srcFile + ` }
 }
 set { a = let.cfg }
-link: a -> ` + dstLink1 + `
+link: a --> ` + dstLink1 + `
 string s = "` + srcFile + `"
 string d = "` + dstLink2 + `"
-link: s -> d
+link: s --> d
 show: "ok"
 `
 	got := compileAndRun(t, src, "")
@@ -582,7 +582,7 @@ show: "ok"
 
 	// Verify linking to an already-existing destination fails cleanly without overwriting.
 	failSrc := `
-link: ` + srcFile + ` -> ` + dstLink1 + `
+link: ` + srcFile + ` --> ` + dstLink1 + `
 show: "should_not_reach"
 `
 	tokens, err := lexer.Lex(failSrc)
@@ -628,7 +628,7 @@ create: ` + created + `
 string p = "` + created + `"
 write(p) {hello}
 edit: p --> write(p) {world}
-link: ` + created + ` -> ` + linked + `
+link: ` + created + ` --> ` + linked + `
 delete: ` + created + `
 run: 'touch ` + ranMarker + `'
 `
@@ -662,7 +662,7 @@ run: 'touch ` + ranMarker + `'
 		"[dry-run] create " + created + "\n" +
 		"[dry-run] write " + created + "\n" +
 		"[dry-run] edit " + created + "\n" +
-		"[dry-run] link " + created + " -> " + linked + "\n" +
+		"[dry-run] link " + created + " --> " + linked + "\n" +
 		"[dry-run] delete " + created + "\n" +
 		"[dry-run] run touch " + ranMarker + "\n"
 	if string(outBytes) != want {

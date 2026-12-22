@@ -31,11 +31,30 @@ func TestRunExecute(t *testing.T) {
 	if err := os.WriteFile(src, []byte("show: \"helloworld\"\n"), 0644); err != nil {
 		t.Fatalf("write failed: %v", err)
 	}
-	code, err := runExecute([]string{src})
+	code, err := runExecute([]string{src}, false)
 	if err != nil {
 		t.Fatalf("runExecute error: %v", err)
 	}
 	if code != 0 {
 		t.Fatalf("expected exit code 0, got %d", code)
+	}
+}
+
+func TestRunDry(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "should_not_exist.txt")
+	src := filepath.Join(dir, "dry.rk")
+	if err := os.WriteFile(src, []byte("create: "+target+"\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	code, err := runExecute([]string{src}, true)
+	if err != nil {
+		t.Fatalf("runExecute dry error: %v", err)
+	}
+	if code != 0 {
+		t.Fatalf("expected exit code 0, got %d", code)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("expected %s not to be created in dry-run mode", target)
 	}
 }

@@ -281,9 +281,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	pathBufOff := cmdBufOff + numCmdBufs*256
 	wstatusOff := pathBufOff + 256
-	bssSize := uint64(wstatusOff + 8)
+	dryFlagOff := wstatusOff + 8
+	bssSize := uint64(dryFlagOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -299,13 +300,47 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeFloat = true
 		case ir.OpRun, ir.OpRunDynamic:
 			needRun = true
+			needPrintString = true
 		case ir.OpTakeRun:
 			needTakeRun = true
 		case ir.OpCreateFile, ir.OpCreateFileVar:
 			needCreateFile = true
+			needPrintString = true
 		case ir.OpWriteFile:
 			needWriteFile = true
+			needPrintString = true
+		case ir.OpDeleteFile:
+			needPrintString = true
+		case ir.OpLink:
+			needPrintString = true
+			needPrintRaw = true
 		}
+	}
+
+	if mod.DryRun {
+		a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
+		a.movBssFromRax(dryFlagOff)
+	} else {
+		// Scan argv[1..argc-1] for "--dry"
+		a.emit(0x48, 0x8b, 0x0c, 0x24)          // mov rcx, [rsp] (argc)
+		a.emit(0x48, 0x83, 0xf9, 0x02)          // cmp rcx, 2
+		a.jcc(0x8c, "dry_scan_done")            // jl dry_scan_done
+		a.emit(0x48, 0xc7, 0xc3, 0x01, 0, 0, 0) // mov rbx, 1
+		a.label("dry_scan_loop")
+		a.emit(0x48, 0x39, 0xcb)                   // cmp rbx, rcx
+		a.jcc(0x8d, "dry_scan_done")               // jge dry_scan_done
+		a.emit(0x48, 0x8b, 0x74, 0xdc, 0x08)       // mov rsi, [rsp + rbx*8 + 8]
+		a.emit(0x81, 0x3e, 0x2d, 0x2d, 0x64, 0x72) // cmp dword [rsi], "--dr"
+		a.jcc(0x85, "dry_scan_next")               // jne dry_scan_next
+		a.emit(0x66, 0x81, 0x7e, 0x04, 0x79, 0x00) // cmp word [rsi + 4], "y\0"
+		a.jcc(0x85, "dry_scan_next")               // jne dry_scan_next
+		a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)    // mov rax, 1
+		a.movBssFromRax(dryFlagOff)
+		a.jmp("dry_scan_done")
+		a.label("dry_scan_next")
+		a.emit(0x48, 0xff, 0xc3) // inc rbx
+		a.jmp("dry_scan_loop")
+		a.label("dry_scan_done")
 	}
 
 	if needRun {
@@ -338,17 +373,27 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emit(0x0f, 0x05)
 
 		case ir.OpRun:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "run ")
+			emitDryPrintTarget(a, false, 0, instr.Text, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			cmdBytes := append([]byte(instr.Text), 0)
 			cmdOff := a.addRodata(cmdBytes)
 			// lea rax, [rip + cmdOff]
 			a.leaRodata(0x05, cmdOff)
 			a.call("fn_run_cmd")
+			a.label(doneLbl)
 
 		case ir.OpRunDynamic:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "run ")
+			emitDryPrintTarget(a, true, cmdBufOff+instr.CmdBuf*256, "", true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + cmdBuf]
 			a.emit(0x80, 0x38, 0x00)                   // cmp byte [rax], 0
 			a.emit(0x74, 0x05)                         // je +5 (skip 5-byte call)
 			a.call("fn_run_cmd")
+			a.label(doneLbl)
 
 		case ir.OpTakeRun:
 			a.leaBss(0x1d, cmdBufOff+instr.CmdBuf*256) // lea rbx, [rip + cmdBuf]
@@ -356,16 +401,34 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.call("fn_read_line_into")
 
 		case ir.OpCreateFile:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "create ")
+			emitDryPrintTarget(a, false, 0, instr.Text, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			pBytes := append([]byte(instr.Text), 0)
 			pOff := a.addRodata(pBytes)
 			a.leaRodata(0x05, pOff) // lea rax, [rip + pOff]
 			a.call("fn_create_file")
+			a.label(doneLbl)
 
 		case ir.OpCreateFileVar:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "create ")
+			emitDryPrintTarget(a, true, cmdBufOff+instr.CmdBuf*256, "", true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + buf]
 			a.call("fn_create_file")
+			a.label(doneLbl)
 
 		case ir.OpWriteFile:
+			verb := "write "
+			if instr.Append {
+				verb = "edit "
+			}
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, verb)
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			if instr.PathIsVar {
 				a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + pathBuf]
 			} else {
@@ -398,8 +461,13 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emit(0x49, 0xc7, 0xc0) // mov r8, flags
 			a.emitU32(flags)
 			a.call("fn_write_file")
+			a.label(doneLbl)
 
 		case ir.OpDeleteFile:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "delete ")
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			if instr.PathIsVar {
 				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
 			} else {
@@ -410,8 +478,20 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emit(0x48, 0xc7, 0xc2, 0x00, 0x00, 0x00, 0x00) // mov rdx, 0
 			a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
 			a.emit(0x0f, 0x05)                               // syscall
+			a.label(doneLbl)
 
 		case ir.OpLink:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "link ")
+			emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
+			arrowOff := a.addRodata([]byte(" -> "))
+			a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
+			a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00) // mov rdi, 1
+			a.leaRodata(0x35, arrowOff)
+			a.emit(0x48, 0xc7, 0xc2, 0x04, 0x00, 0x00, 0x00) // mov rdx, 4
+			a.emit(0x0f, 0x05)                               // syscall
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
 			if instr.ContentIsVar {
 				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
 			} else {
@@ -442,6 +522,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00) // mov rdi, 1
 			a.emit(0x0f, 0x05)                               // syscall
 			a.label(okLbl)
+			a.label(doneLbl)
 
 		case ir.OpStoreInt:
 			// mov rax, imm64
@@ -632,6 +713,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needPrintString {
 		emitPrintStringHelper(a)
+	}
+	if needPrintRaw {
+		emitPrintRawHelper(a)
 	}
 	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)
@@ -1146,6 +1230,59 @@ func emitPrintStringHelper(a *asm) {
 	a.emit(0x48, 0xc7, 0xc2, 0x01, 0, 0, 0)
 	a.emit(0x0f, 0x05)
 	a.emit(0xc3)
+}
+
+func emitPrintRawHelper(a *asm) {
+	a.label("fn_print_raw")
+	// rsi = null-terminated string ptr
+	a.emit(0x48, 0x31, 0xd2) // xor rdx, rdx
+	a.label("pr_len_loop")
+	a.emit(0x80, 0x3c, 0x16, 0x00) // cmp byte [rsi + rdx], 0
+	a.jcc(0x84, "pr_write")        // je pr_write
+	a.emit(0x48, 0xff, 0xc2)       // inc rdx
+	a.jmp("pr_len_loop")
+
+	a.label("pr_write")
+	a.emit(0x48, 0x85, 0xd2) // test rdx, rdx
+	a.jcc(0x84, "pr_done")   // jz pr_done
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	a.label("pr_done")
+	a.emit(0xc3)
+}
+
+func emitDryPrefix(a *asm, dryFlagOff int, verb string) (string, string) {
+	normalLbl := a.newInternalLabel("norm")
+	doneLbl := a.newInternalLabel("opdone")
+	a.movRaxFromBss(dryFlagOff)
+	a.emit(0x48, 0x85, 0xc0) // test rax, rax
+	a.jcc(0x84, normalLbl)   // jz normalLbl
+
+	msg := []byte("[dry-run] " + verb)
+	msgOff := a.addRodata(msg)
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // mov rax, 1
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0) // mov rdi, 1
+	a.leaRodata(0x35, msgOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(msg)))
+	a.emit(0x0f, 0x05)
+	return normalLbl, doneLbl
+}
+
+func emitDryPrintTarget(a *asm, isVar bool, bufOff int, lit string, withNewline bool) {
+	if isVar {
+		a.leaBss(0x35, bufOff) // lea rsi, [rip + bufOff]
+	} else {
+		pOff := a.addRodata(append([]byte(lit), 0))
+		a.leaRodata(0x35, pOff) // lea rsi, [rip + pOff]
+	}
+	if withNewline {
+		a.call("fn_print_string")
+	} else {
+		a.call("fn_print_raw")
+	}
 }
 
 // emitCreateFileHelper emits fn_create_file(rax = pathPtr):

@@ -31,7 +31,16 @@ func main() {
 			os.Exit(1)
 		}
 	case "run":
-		code, err := runExecute(os.Args[2:])
+		code, err := runExecute(os.Args[2:], false)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "error: %v\n", err)
+			os.Exit(1)
+		}
+		if code != 0 {
+			os.Exit(code)
+		}
+	case "dry":
+		code, err := runExecute(os.Args[2:], true)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "error: %v\n", err)
 			os.Exit(1)
@@ -56,8 +65,9 @@ func main() {
 }
 
 func printUsage() {
-	fmt.Println("usage: rook fly <file.rk> [-o <output>] [--ir]")
+	fmt.Println("usage: rook fly <file.rk> [-o <output>] [--ir] [--dry]")
 	fmt.Println("       rook run <file.rk> [--ir]")
+	fmt.Println("       rook dry <file.rk> [--ir]")
 	fmt.Println("       rook check <file.rk>")
 	fmt.Println("       rook --version")
 }
@@ -113,6 +123,7 @@ func runFly(args []string) error {
 	var inputPath string
 	var outputPath string
 	showIR := false
+	dryRun := false
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -125,6 +136,8 @@ func runFly(args []string) error {
 			outputPath = args[i]
 		case "--ir":
 			showIR = true
+		case "--dry":
+			dryRun = true
 		default:
 			if strings.HasPrefix(arg, "-") {
 				return fmt.Errorf("unknown flag %q", arg)
@@ -152,6 +165,7 @@ func runFly(args []string) error {
 	if err != nil {
 		return err
 	}
+	mod.DryRun = dryRun
 
 	if showIR {
 		fmt.Print(ir.Format(mod))
@@ -172,7 +186,7 @@ func runCheck(args []string) error {
 	return nil
 }
 
-func runExecute(args []string) (int, error) {
+func runExecute(args []string, dryRun bool) (int, error) {
 	inputPath, showIR, err := parseSingleFileArgs(args, true)
 	if err != nil {
 		return 1, err
@@ -182,6 +196,7 @@ func runExecute(args []string) (int, error) {
 	if err != nil {
 		return 1, err
 	}
+	mod.DryRun = dryRun
 
 	if showIR {
 		fmt.Print(ir.Format(mod))

@@ -84,6 +84,7 @@ type Module struct {
 	Instrs     []Instr
 	NumSlots   int
 	NumCmdBufs int
+	DryRun     bool
 }
 
 type includedFile struct {

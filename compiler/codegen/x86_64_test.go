@@ -615,3 +615,62 @@ show: "should_not_reach"
 		t.Fatalf("expected link failed message, got %q", string(out))
 	}
 }
+
+func TestDryRunMode(t *testing.T) {
+	dir := t.TempDir()
+	created := filepath.Join(dir, "new.txt")
+	linked := filepath.Join(dir, "sym.txt")
+	ranMarker := filepath.Join(dir, "ran.txt")
+
+	src := `
+show: "start"
+create: ` + created + `
+string p = "` + created + `"
+write(p) {hello}
+edit: p --> write(p) {world}
+link: ` + created + ` -> ` + linked + `
+delete: ` + created + `
+run: 'touch ` + ranMarker + `'
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := parser.Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	mod, err := ir.Lower(prog)
+	if err != nil {
+		t.Fatalf("lower failed: %v", err)
+	}
+	code, bssSize, err := CompileX86_64(mod)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	elfBytes := elf.BuildExecutable(code, bssSize)
+	bin := filepath.Join(dir, "app")
+	if err := os.WriteFile(bin, elfBytes, 0755); err != nil {
+		t.Fatalf("write bin failed: %v", err)
+	}
+
+	outBytes, err := exec.Command(bin, "--dry").CombinedOutput()
+	if err != nil {
+		t.Fatalf("run --dry failed: %v (%s)", err, string(outBytes))
+	}
+	want := "start\n" +
+		"[dry-run] create " + created + "\n" +
+		"[dry-run] write " + created + "\n" +
+		"[dry-run] edit " + created + "\n" +
+		"[dry-run] link " + created + " -> " + linked + "\n" +
+		"[dry-run] delete " + created + "\n" +
+		"[dry-run] run touch " + ranMarker + "\n"
+	if string(outBytes) != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", string(outBytes), want)
+	}
+	for _, p := range []string{created, linked, ranMarker} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s not to exist in dry-run", p)
+		}
+	}
+}

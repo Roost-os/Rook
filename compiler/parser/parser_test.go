@@ -538,3 +538,29 @@ link: srcVar -> dstVar
 		t.Fatalf("unexpected l1: %#v", l1)
 	}
 }
+
+func TestParseCopy(t *testing.T) {
+	src := `
+copy: /tmp/a.txt --> /tmp/b.txt overwrite
+copy: srcVar --> dstVar append
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	c0 := prog.Statements[0].(CopyStmt)
+	if c0.Source != "/tmp/a.txt" || c0.Dest != "/tmp/b.txt" || c0.Append {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(CopyStmt)
+	if c1.Source != "srcVar" || !c1.SourceMaybeVar || c1.Dest != "dstVar" || !c1.DestMaybeVar || !c1.Append {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

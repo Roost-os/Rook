@@ -135,6 +135,19 @@ type LinkStmt struct {
 
 func (LinkStmt) stmtNode() {}
 
+// CopyStmt represents `copy: <source> --> <dest> overwrite|append`.
+type CopyStmt struct {
+	Source         string
+	SourceMaybeVar bool
+	Dest           string
+	DestMaybeVar   bool
+	Append         bool
+	Line           int
+	Col            int
+}
+
+func (CopyStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -633,6 +646,29 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, fmt.Errorf("line %d:%d: edit target %q does not match write target %q", tok.Line, tok.Col, targetTok.Literal, ws.Target)
 		}
 		return ws, nil
+
+	case "copy":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'copy'", tok.Line, tok.Col)
+		}
+		p.next()
+		src, srcMaybeVar, err := p.parseArrowSource("copy", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
+		}
+		dest, destMaybeVar, appendMode, err := p.parseDestWithMode("copy", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
+		}
+		return CopyStmt{
+			Source:         src,
+			SourceMaybeVar: srcMaybeVar,
+			Dest:           dest,
+			DestMaybeVar:   destMaybeVar,
+			Append:         appendMode,
+			Line:           tok.Line,
+			Col:            tok.Col,
+		}, nil
 
 	case "link":
 		if p.peek().Type != lexer.TokenColon {
@@ -1482,4 +1518,89 @@ func (p *parser) parseWrite(tok lexer.Token, appendMode bool) (WriteStmt, error)
 		Line:            tok.Line,
 		Col:             tok.Col,
 	}, nil
+}
+
+func (p *parser) parseArrowSource(op string, line, col int) (string, bool, error) {
+	var src string
+	var srcMaybeVar bool
+	cur := p.peek()
+	if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+		p.next()
+		src = cur.Literal
+	} else {
+		var sb strings.Builder
+		tokCount := 0
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenMinusMinus {
+				break
+			}
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+				return "", false, fmt.Errorf("line %d:%d: expected '-->' in %s statement", line, col, op)
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+			tokCount++
+			srcMaybeVar = tokCount == 1 && t.Type == lexer.TokenIdent
+		}
+		src = sb.String()
+	}
+	if src == "" {
+		return "", false, fmt.Errorf("line %d:%d: expected source path after '%s:'", line, col, op)
+	}
+	if p.peek().Type != lexer.TokenMinusMinus {
+		t := p.peek()
+		return "", false, fmt.Errorf("line %d:%d: expected '-->' after %s source, got %q", t.Line, t.Col, op, t.Literal)
+	}
+	p.next()
+	if p.peek().Type != lexer.TokenGt {
+		t := p.peek()
+		return "", false, fmt.Errorf("line %d:%d: expected '>' in '-->', got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	return src, srcMaybeVar, nil
+}
+
+func (p *parser) parseDestWithMode(op string, line, col int) (string, bool, bool, error) {
+	var dest string
+	var destMaybeVar bool
+	cur := p.peek()
+	if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+		p.next()
+		dest = cur.Literal
+	} else {
+		var sb strings.Builder
+		tokCount := 0
+		for {
+			t := p.peek()
+			if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+				break
+			}
+			if t.Type == lexer.TokenIdent && (t.Literal == "overwrite" || t.Literal == "append") && tokCount > 0 {
+				next := lexer.Token{Type: lexer.TokenEOF}
+				if p.pos+1 < len(p.tokens) {
+					next = p.tokens[p.pos+1]
+				}
+				if next.Type == lexer.TokenNewline || next.Type == lexer.TokenRBrace || next.Type == lexer.TokenEOF {
+					break
+				}
+			}
+			p.next()
+			sb.WriteString(t.Literal)
+			tokCount++
+			destMaybeVar = tokCount == 1 && t.Type == lexer.TokenIdent
+		}
+		dest = sb.String()
+	}
+	if dest == "" {
+		return "", false, false, fmt.Errorf("line %d:%d: expected destination path after '-->'", line, col)
+	}
+	modeTok := p.next()
+	if modeTok.Type != lexer.TokenIdent || (modeTok.Literal != "overwrite" && modeTok.Literal != "append") {
+		return "", false, false, fmt.Errorf("line %d:%d: expected 'overwrite' or 'append' at end of %s statement, got %q", modeTok.Line, modeTok.Col, op, modeTok.Literal)
+	}
+	if err := p.expectEndOfStmt(); err != nil {
+		return "", false, false, err
+	}
+	return dest, destMaybeVar, modeTok.Literal == "append", nil
 }

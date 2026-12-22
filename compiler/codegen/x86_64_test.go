@@ -674,3 +674,43 @@ run: 'touch ` + ranMarker + `'
 		}
 	}
 }
+
+func TestCopyFile(t *testing.T) {
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "src.txt")
+	if err := os.WriteFile(srcFile, []byte("hello\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	dstOver := filepath.Join(dir, "over.txt")
+	if err := os.WriteFile(dstOver, []byte("old_content\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	dstAppend := filepath.Join(dir, "app.txt")
+	if err := os.WriteFile(dstAppend, []byte("first\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	src := `
+let(f) {
+    include { path=` + srcFile + ` }
+}
+set { a = let.f }
+copy: a --> ` + dstOver + ` overwrite
+string s = "` + srcFile + `"
+string d = "` + dstAppend + `"
+copy: s --> d append
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	bOver, err := os.ReadFile(dstOver)
+	if err != nil || string(bOver) != "hello\n" {
+		t.Fatalf("over = (%q, %v), want %q", string(bOver), err, "hello\n")
+	}
+	bApp, err := os.ReadFile(dstAppend)
+	if err != nil || string(bApp) != "first\nhello\n" {
+		t.Fatalf("append = (%q, %v), want %q", string(bApp), err, "first\nhello\n")
+	}
+}

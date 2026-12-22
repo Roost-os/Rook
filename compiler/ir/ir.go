@@ -24,6 +24,7 @@ const (
 	OpWriteFile
 	OpDeleteFile
 	OpLink
+	OpCopyFile
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -190,6 +191,21 @@ func (l *lowerer) resolveFloatOp(op parser.IntOperand, line, col int) (Operand, 
 		return Operand{}, fmt.Errorf("line %d:%d: cannot mix int variable %q in float expression", line, col, op.VarName)
 	}
 	return Operand{IsVar: true, IsFloat: true, Slot: sym.slot}, nil
+}
+
+func (l *lowerer) resolvePathOperand(name string, maybeVar bool, role string, line, col int) (string, bool, int, error) {
+	if maybeVar {
+		if sym, ok := l.vars[name]; ok {
+			if sym.typ != parser.TypeString {
+				return "", false, 0, fmt.Errorf("line %d:%d: %s %q must be string or set binding", line, col, role, name)
+			}
+			return "", true, sym.slot, nil
+		}
+		if files, ok := l.aliases[name]; ok && len(files) > 0 {
+			return files[0].abs, false, 0, nil
+		}
+	}
+	return name, false, 0, nil
 }
 
 func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
@@ -499,43 +515,34 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				})
 			}
 
-		case parser.LinkStmt:
-			var srcPath string
-			var srcIsVar bool
-			var srcBuf int
-			if s.SourceMaybeVar {
-				if sym, ok := l.vars[s.Source]; ok {
-					if sym.typ != parser.TypeString {
-						return fmt.Errorf("line %d:%d: link source %q must be string or set binding", s.Line, s.Col, s.Source)
-					}
-					srcIsVar = true
-					srcBuf = sym.slot
-				} else if files, ok := l.aliases[s.Source]; ok && len(files) > 0 {
-					srcPath = files[0].abs
-				} else {
-					srcPath = s.Source
-				}
-			} else {
-				srcPath = s.Source
+		case parser.CopyStmt:
+			srcPath, srcIsVar, srcBuf, err := l.resolvePathOperand(s.Source, s.SourceMaybeVar, "copy source", s.Line, s.Col)
+			if err != nil {
+				return err
 			}
+			destPath, destIsVar, destBuf, err := l.resolvePathOperand(s.Dest, s.DestMaybeVar, "copy destination", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:           OpCopyFile,
+				Text:         srcPath,
+				ContentIsVar: srcIsVar,
+				ContentBuf:   srcBuf,
+				Path:         destPath,
+				PathIsVar:    destIsVar,
+				CmdBuf:       destBuf,
+				Append:       s.Append,
+			})
 
-			var destPath string
-			var destIsVar bool
-			var destBuf int
-			if s.DestMaybeVar {
-				if sym, ok := l.vars[s.Dest]; ok {
-					if sym.typ != parser.TypeString {
-						return fmt.Errorf("line %d:%d: link destination %q must be string or set binding", s.Line, s.Col, s.Dest)
-					}
-					destIsVar = true
-					destBuf = sym.slot
-				} else if files, ok := l.aliases[s.Dest]; ok && len(files) > 0 {
-					destPath = files[0].abs
-				} else {
-					destPath = s.Dest
-				}
-			} else {
-				destPath = s.Dest
+		case parser.LinkStmt:
+			srcPath, srcIsVar, srcBuf, err := l.resolvePathOperand(s.Source, s.SourceMaybeVar, "link source", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			destPath, destIsVar, destBuf, err := l.resolvePathOperand(s.Dest, s.DestMaybeVar, "link destination", s.Line, s.Col)
+			if err != nil {
+				return err
 			}
 
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
@@ -1084,6 +1091,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: DELETE_FILE\n", i)
 		case OpLink:
 			fmt.Fprintf(&sb, "%04d: LINK %q -> %q\n", i, instr.Text, instr.Path)
+		case OpCopyFile:
+			fmt.Fprintf(&sb, "%04d: COPY %q --> %q append=%v\n", i, instr.Text, instr.Path, instr.Append)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

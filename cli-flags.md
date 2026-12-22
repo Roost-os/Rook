@@ -2,13 +2,14 @@
 
 This document lists all available `rook` commands, flags, and what they do.
 
-### `rook fly <file.rk> [-o <output>] [--ir]`
+### `rook fly <file.rk> [-o <output>] [--ir] [--dry]`
 
 Compiles a `.rk` source file into a standalone `x86_64` Linux ELF64 executable binary.
 
 - **Default output:** Creates an executable named after the input file in the current directory (for example, `rook fly hello.rk` creates `./hello`).
 - `-o <output>`: Sets a custom output binary path or name (for example, `rook fly hello.rk -o app`).
 - `--ir`: Prints the lowered Intermediate Representation (IR) instructions before generating machine code.
+- `--dry`: Compiles a dry-run binary that previews file operations and `run:` commands without modifying the system. Any compiled binary can also be run in dry-run mode at runtime by passing `--dry` (for example, `./hello --dry`).
 
 Examples:
 
@@ -33,6 +34,20 @@ Examples:
 ```sh
 rook run hello.rk
 rook run hello.rk --ir
+```
+
+### `rook dry <file.rk> [--ir]`
+
+Compiles a `.rk` source file and executes it in dry-run mode, printing `[dry-run]` previews for `create:`, `write()`, `edit:`, `delete:`, `link:`, and `run:` / `run()` without modifying the system.
+
+- `--ir`: Prints the lowered IR before running.
+
+Examples:
+
+```sh
+rook dry setup.rk
+./setup --dry
+rook fly --dry setup.rk
 ```
 
 ### `rook check <file.rk>`

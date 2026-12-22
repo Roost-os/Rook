@@ -546,3 +546,72 @@ if (!is_root()) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestLinkSymlink(t *testing.T) {
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "target.rk")
+	if err := os.WriteFile(srcFile, []byte("hello"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	dstLink1 := filepath.Join(dir, "link1.rk")
+	dstLink2 := filepath.Join(dir, "link2.rk")
+
+	src := `
+let(cfg) {
+    include { path=` + srcFile + ` }
+}
+set { a = let.cfg }
+link: a -> ` + dstLink1 + `
+string s = "` + srcFile + `"
+string d = "` + dstLink2 + `"
+link: s -> d
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	target1, err := os.Readlink(dstLink1)
+	if err != nil || target1 != srcFile {
+		t.Fatalf("link1 readlink = (%q, %v), want %q", target1, err, srcFile)
+	}
+	target2, err := os.Readlink(dstLink2)
+	if err != nil || target2 != srcFile {
+		t.Fatalf("link2 readlink = (%q, %v), want %q", target2, err, srcFile)
+	}
+
+	// Verify linking to an already-existing destination fails cleanly without overwriting.
+	failSrc := `
+link: ` + srcFile + ` -> ` + dstLink1 + `
+show: "should_not_reach"
+`
+	tokens, err := lexer.Lex(failSrc)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := parser.Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	mod, err := ir.Lower(prog)
+	if err != nil {
+		t.Fatalf("lower failed: %v", err)
+	}
+	code, bssSize, err := CompileX86_64(mod)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	elfBytes := elf.BuildExecutable(code, bssSize)
+	bin := filepath.Join(dir, "fail_link")
+	if err := os.WriteFile(bin, elfBytes, 0755); err != nil {
+		t.Fatalf("write bin failed: %v", err)
+	}
+	cmd := exec.Command(bin)
+	out, runErr := cmd.CombinedOutput()
+	if runErr == nil {
+		t.Fatalf("expected non-zero exit when destination exists, got success: %q", string(out))
+	}
+	if !strings.Contains(string(out), "link failed") {
+		t.Fatalf("expected link failed message, got %q", string(out))
+	}
+}

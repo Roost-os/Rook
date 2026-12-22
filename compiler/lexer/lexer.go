@@ -25,6 +25,7 @@ const (
 	TokenPlusPlus
 	TokenMinus
 	TokenMinusMinus
+	TokenArrow
 	TokenPercent
 	TokenLParen
 	TokenRParen
@@ -441,6 +442,17 @@ func Lex(src string) ([]Token, error) {
 		}
 
 		if ch == '-' {
+			if i+1 < len(src) && src[i+1] == '>' {
+				tokens = append(tokens, Token{
+					Type:    TokenArrow,
+					Literal: "->",
+					Line:    line,
+					Col:     col,
+				})
+				i += 2
+				col += 2
+				continue
+			}
 			if i+1 < len(src) && src[i+1] == '-' {
 				tokens = append(tokens, Token{
 					Type:    TokenMinusMinus,

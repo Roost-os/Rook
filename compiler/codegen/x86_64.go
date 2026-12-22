@@ -284,7 +284,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	dryFlagOff := wstatusOff + 8
 	bssSize := uint64(dryFlagOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCreateFile, needWriteFile, needCopyFile bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -312,6 +312,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpDeleteFile:
 			needPrintString = true
 		case ir.OpLink:
+			needPrintString = true
+			needPrintRaw = true
+		case ir.OpCopyFile:
+			needCopyFile = true
 			needPrintString = true
 			needPrintRaw = true
 		}
@@ -524,6 +528,48 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.label(okLbl)
 			a.label(doneLbl)
 
+		case ir.OpCopyFile:
+			modeStr := " overwrite"
+			flags := uint32(0x241) // O_WRONLY | O_CREAT | O_TRUNC
+			if instr.Append {
+				modeStr = " append"
+				flags = 0x441 // O_WRONLY | O_CREAT | O_APPEND
+			}
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "copy ")
+			emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
+			arrowOff := a.addRodata([]byte(" --> "))
+			a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+			a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+			a.leaRodata(0x35, arrowOff)
+			a.emit(0x48, 0xc7, 0xc2, 0x05, 0, 0, 0)
+			a.emit(0x0f, 0x05)
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, false)
+			modeOff := a.addRodata([]byte(modeStr + "\n"))
+			a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+			a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+			a.leaRodata(0x35, modeOff)
+			a.emit(0x48, 0xc7, 0xc2)
+			a.emitU32(uint32(len(modeStr) + 1))
+			a.emit(0x0f, 0x05)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			if instr.ContentIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
+			} else {
+				sOff := a.addRodata(append([]byte(instr.Text), 0))
+				a.leaRodata(0x3d, sOff)
+			}
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + destBuf]
+			} else {
+				dOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, dOff)
+			}
+			a.emit(0x49, 0xc7, 0xc0) // mov r8, flags
+			a.emitU32(flags)
+			a.call("fn_copy_file")
+			a.label(doneLbl)
+
 		case ir.OpStoreInt:
 			// mov rax, imm64
 			a.emit(0x48, 0xb8)
@@ -725,6 +771,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needWriteFile {
 		emitWriteFileHelper(a)
+	}
+	if needCopyFile {
+		emitCopyFileHelper(a, pathBufOff)
 	}
 	if needTakeInt {
 		emitTakeIntHelper(a, inBufOff)
@@ -1379,4 +1428,71 @@ func emitWriteFileHelper(a *asm) {
 	a.emit(0x0f, 0x05)                      // syscall
 	a.label("wf_ret")
 	a.emit(0xc3)
+}
+
+func emitCopyFileHelper(a *asm, bufOff int) {
+	// fn_copy_file(rdi = srcPtr, rsi = dstPtr, r8 = dstFlags)
+	a.label("fn_copy_file")
+	a.emit(0x49, 0x89, 0xf4)                         // mov r12, rsi (dstPtr)
+	a.emit(0x4d, 0x89, 0xc5)                         // mov r13, r8 (dstFlags)
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi (srcPtr)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x31, 0xd2)                               // xor edx, edx (O_RDONLY)
+	a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "cp_fail")                           // js cp_fail
+	a.emit(0x49, 0x89, 0xc6)                         // mov r14, rax (srcFd)
+
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x4c, 0x89, 0xe6)                         // mov rsi, r12 (dstPtr)
+	a.emit(0x4c, 0x89, 0xea)                         // mov rdx, r13 (dstFlags)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "cp_close_src_fail")                 // js cp_close_src_fail
+	a.emit(0x49, 0x89, 0xc7)                         // mov r15, rax (dstFd)
+
+	a.label("cp_loop")
+	a.emit(0x4c, 0x89, 0xf7)                   // mov rdi, r14 (srcFd)
+	a.leaBss(0x35, bufOff)                     // lea rsi, [rip + bufOff]
+	a.emit(0x48, 0xc7, 0xc2, 0x00, 0x01, 0, 0) // mov rdx, 256
+	a.emit(0x31, 0xc0)                         // xor eax, eax (sys_read = 0)
+	a.emit(0x0f, 0x05)                         // syscall
+	a.emit(0x48, 0x85, 0xc0)                   // test rax, rax
+	a.jcc(0x8e, "cp_done")                     // jle cp_done
+	a.emit(0x48, 0x89, 0xc2)                   // mov rdx, rax
+	a.emit(0x4c, 0x89, 0xff)                   // mov rdi, r15 (dstFd)
+	a.leaBss(0x35, bufOff)                     // lea rsi, [rip + bufOff]
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)    // mov rax, 1 (sys_write)
+	a.emit(0x0f, 0x05)                         // syscall
+	a.jmp("cp_loop")
+
+	a.label("cp_done")
+	a.emit(0x4c, 0x89, 0xff)                // mov rdi, r15
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.emit(0x4c, 0x89, 0xf7)                // mov rdi, r14
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+
+	a.label("cp_close_src_fail")
+	a.emit(0x4c, 0x89, 0xf7)                // mov rdi, r14
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.label("cp_fail")
+	errBytes := []byte("copy failed\n")
+	errOff := a.addRodata(errBytes)
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // sys_write
+	a.emit(0x48, 0xc7, 0xc7, 0x02, 0, 0, 0) // stderr
+	a.leaRodata(0x35, errOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(errBytes)))
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0xc7, 0xc0, 0x3c, 0, 0, 0) // sys_exit
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
 }

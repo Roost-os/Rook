@@ -761,3 +761,21 @@ show: "ok"
 		t.Fatalf("dstApp = (%q, %v), want %q", string(b2), err, "part1\npart2\n")
 	}
 }
+
+func TestCaptureCmd(t *testing.T) {
+	src := `
+string out
+capture: 'echo hello_rook' --> out
+show: out
+string cmd = "printf 'line2\n'"
+capture: cmd --> out
+show: out
+capture: 'false' --> out
+show: status
+`
+	got := compileAndRun(t, src, "")
+	want := "hello_rook\nline2\n1\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

@@ -161,6 +161,17 @@ type MoveStmt struct {
 
 func (MoveStmt) stmtNode() {}
 
+// CaptureStmt represents `capture: '<cmd>' --> <var>` or `capture: <cmdVar> --> <var>`.
+type CaptureStmt struct {
+	Cmd    string
+	IsVar  bool
+	Target string
+	Line   int
+	Col    int
+}
+
+func (CaptureStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -659,6 +670,50 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, fmt.Errorf("line %d:%d: edit target %q does not match write target %q", tok.Line, tok.Col, targetTok.Literal, ws.Target)
 		}
 		return ws, nil
+
+	case "capture":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'capture'", tok.Line, tok.Col)
+		}
+		p.next()
+		cur := p.peek()
+		var cmd string
+		var isVar bool
+		switch cur.Type {
+		case lexer.TokenString, lexer.TokenSingleString:
+			p.next()
+			cmd = cur.Literal
+		case lexer.TokenIdent:
+			p.next()
+			cmd = cur.Literal
+			isVar = true
+		default:
+			return nil, fmt.Errorf("line %d:%d: expected command string or variable after 'capture:'", cur.Line, cur.Col)
+		}
+		if p.peek().Type != lexer.TokenMinusMinus {
+			t := p.peek()
+			return nil, fmt.Errorf("line %d:%d: expected '-->' after capture command, got %q", t.Line, t.Col, t.Literal)
+		}
+		p.next()
+		if p.peek().Type != lexer.TokenGt {
+			t := p.peek()
+			return nil, fmt.Errorf("line %d:%d: expected '>' in '-->', got %q", t.Line, t.Col, t.Literal)
+		}
+		p.next()
+		targetTok := p.next()
+		if targetTok.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected target variable name after '-->', got %q", targetTok.Line, targetTok.Col, targetTok.Literal)
+		}
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return CaptureStmt{
+			Cmd:    cmd,
+			IsVar:  isVar,
+			Target: targetTok.Literal,
+			Line:   tok.Line,
+			Col:    tok.Col,
+		}, nil
 
 	case "move":
 		if p.peek().Type != lexer.TokenColon {

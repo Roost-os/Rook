@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO="TattvaOrg/Rook"
+REPO="Roost-os/Rook"
 BIN_NAME="rook-linux-amd64"
 SUM_NAME="rook-linux-amd64.sha256"
 

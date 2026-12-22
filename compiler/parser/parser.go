@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/TattvaOrg/Rook/compiler/lexer"
+	"github.com/Roost-os/Rook/compiler/lexer"
 )
 
 // VarType identifies a variable's type.

@@ -7,8 +7,8 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/TattvaOrg/Rook/compiler/lexer"
-	"github.com/TattvaOrg/Rook/compiler/parser"
+	"github.com/Roost-os/Rook/compiler/lexer"
+	"github.com/Roost-os/Rook/compiler/parser"
 )
 
 // OpKind represents an Intermediate Representation opcode.

@@ -1,6 +1,6 @@
-# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`)
+# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`)
 
-Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `write`, `close`, `unlinkat`, `symlinkat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
+Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `read`, `write`, `close`, `unlinkat`, `symlinkat`, `renameat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
 
 ## `create:`
 
@@ -53,15 +53,33 @@ delete: p
 delete: /home/cachy/rook-test/features.txt
 ```
 
-## `link: source -> destination`
+## `link: source --> destination`
 
 Creates a symbolic link at `destination` pointing to `source` using `symlinkat`. Both `source` and `destination` accept literal paths, `string` variables, or `set` bindings. If `destination` already exists, `link:` prints an error and exits with code `1` without overwriting it:
 
 ```rook
-link: /etc/rook/config.rk -> /home/cachy/rook-test/config.rk
+link: /etc/rook/config.rk --> /home/cachy/rook-test/config.rk
 
 string src = "/home/cachy/rook-test/target.rk"
 string dst = "/home/cachy/rook-test/my_link.rk"
-link: src -> dst
-link: a -> /home/cachy/rook-test/alias.rk
+link: src --> dst
+link: a --> /home/cachy/rook-test/alias.rk
+```
+
+## `copy: source --> destination overwrite|append`
+
+Copies `source` to `destination`. You must specify `overwrite` (replaces `destination`) or `append` (adds `source` contents to the end of `destination`):
+
+```rook
+copy: /tmp/a.rk --> /tmp/b.rk overwrite
+copy: src --> dst append
+```
+
+## `move: source --> destination overwrite|append`
+
+Moves `source` to `destination`. With `overwrite`, replaces `destination` and removes `source`. With `append`, adds `source` contents to the end of `destination` and removes `source`:
+
+```rook
+move: /tmp/a.rk --> /tmp/b.rk overwrite
+move: src --> dst append
 ```

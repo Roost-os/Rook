@@ -487,11 +487,11 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpLink:
 			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "link ")
 			emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
-			arrowOff := a.addRodata([]byte(" -> "))
+			arrowOff := a.addRodata([]byte(" --> "))
 			a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
 			a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00) // mov rdi, 1
 			a.leaRodata(0x35, arrowOff)
-			a.emit(0x48, 0xc7, 0xc2, 0x04, 0x00, 0x00, 0x00) // mov rdx, 4
+			a.emit(0x48, 0xc7, 0xc2, 0x05, 0x00, 0x00, 0x00) // mov rdx, 5
 			a.emit(0x0f, 0x05)                               // syscall
 			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
 			a.jmp(doneLbl)

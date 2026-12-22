@@ -123,7 +123,7 @@ type DeleteStmt struct {
 
 func (DeleteStmt) stmtNode() {}
 
-// LinkStmt represents `link: <source> -> <dest>`.
+// LinkStmt represents `link: <source> --> <dest>`.
 type LinkStmt struct {
 	Source         string
 	SourceMaybeVar bool
@@ -711,41 +711,13 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'link'", tok.Line, tok.Col)
 		}
 		p.next()
-		var src string
-		var srcMaybeVar bool
-		cur := p.peek()
-		if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
-			p.next()
-			src = cur.Literal
-		} else {
-			var sb strings.Builder
-			tokCount := 0
-			for {
-				t := p.peek()
-				if t.Type == lexer.TokenArrow {
-					break
-				}
-				if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
-					return nil, fmt.Errorf("line %d:%d: expected '->' in link statement", tok.Line, tok.Col)
-				}
-				p.next()
-				sb.WriteString(t.Literal)
-				tokCount++
-				srcMaybeVar = tokCount == 1 && t.Type == lexer.TokenIdent
-			}
-			src = sb.String()
+		src, srcMaybeVar, err := p.parseArrowSource("link", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
 		}
-		if src == "" {
-			return nil, fmt.Errorf("line %d:%d: expected source path after 'link:'", tok.Line, tok.Col)
-		}
-		if p.peek().Type != lexer.TokenArrow {
-			t := p.peek()
-			return nil, fmt.Errorf("line %d:%d: expected '->' after link source, got %q", t.Line, t.Col, t.Literal)
-		}
-		p.next() // consume '->'
 		var dest string
 		var destMaybeVar bool
-		cur = p.peek()
+		cur := p.peek()
 		if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
 			p.next()
 			dest = cur.Literal
@@ -768,7 +740,7 @@ func (p *parser) parseStmt() (Stmt, error) {
 			dest = sb.String()
 		}
 		if dest == "" {
-			return nil, fmt.Errorf("line %d:%d: expected destination path after '->'", tok.Line, tok.Col)
+			return nil, fmt.Errorf("line %d:%d: expected destination path after '-->'", tok.Line, tok.Col)
 		}
 		return LinkStmt{
 			Source:         src,

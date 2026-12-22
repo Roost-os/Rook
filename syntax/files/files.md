@@ -1,6 +1,6 @@
-# File Operations (`create:`, `write()`, `edit:`, `delete:`)
+# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`)
 
-Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `write`, `close`, `unlinkat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
+Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `write`, `close`, `unlinkat`, `symlinkat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
 
 ## `create:`
 
@@ -51,4 +51,17 @@ Deletes the file referenced by a `set` binding, `string` variable, or path:
 delete: a
 delete: p
 delete: /home/cachy/rook-test/features.txt
+```
+
+## `link: source -> destination`
+
+Creates a symbolic link at `destination` pointing to `source` using `symlinkat`. Both `source` and `destination` accept literal paths, `string` variables, or `set` bindings. If `destination` already exists, `link:` prints an error and exits with code `1` without overwriting it:
+
+```rook
+link: /etc/rook/config.rk -> /home/cachy/rook-test/config.rk
+
+string src = "/home/cachy/rook-test/target.rk"
+string dst = "/home/cachy/rook-test/my_link.rk"
+link: src -> dst
+link: a -> /home/cachy/rook-test/alias.rk
 ```

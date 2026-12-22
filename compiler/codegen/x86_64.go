@@ -411,6 +411,38 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
 			a.emit(0x0f, 0x05)                               // syscall
 
+		case ir.OpLink:
+			if instr.ContentIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
+			} else {
+				sOff := a.addRodata(append([]byte(instr.Text), 0))
+				a.leaRodata(0x3d, sOff) // lea rdi, [rip + sOff]
+			}
+			if instr.PathIsVar {
+				a.leaBss(0x15, cmdBufOff+instr.CmdBuf*256) // lea rdx, [rip + destBuf]
+			} else {
+				dOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x15, dOff) // lea rdx, [rip + dOff]
+			}
+			a.emit(0x48, 0xc7, 0xc6, 0x9c, 0xff, 0xff, 0xff) // mov rsi, -100 (AT_FDCWD)
+			a.emit(0x48, 0xc7, 0xc0, 0x0a, 0x01, 0x00, 0x00) // mov rax, 266 (sys_symlinkat)
+			a.emit(0x0f, 0x05)                               // syscall
+			okLbl := a.newInternalLabel("link_ok")
+			errBytes := []byte("link failed: destination exists or path invalid\n")
+			errOff := a.addRodata(errBytes)
+			a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+			a.jcc(0x89, okLbl)                               // jns okLbl
+			a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1 (sys_write)
+			a.emit(0x48, 0xc7, 0xc7, 0x02, 0x00, 0x00, 0x00) // mov rdi, 2 (stderr)
+			a.leaRodata(0x35, errOff)                        // lea rsi, [rip + errOff]
+			a.emit(0x48, 0xc7, 0xc2)                         // mov rdx, len
+			a.emitU32(uint32(len(errBytes)))
+			a.emit(0x0f, 0x05)                               // syscall
+			a.emit(0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00) // mov rax, 60 (sys_exit)
+			a.emit(0x48, 0xc7, 0xc7, 0x01, 0x00, 0x00, 0x00) // mov rdi, 1
+			a.emit(0x0f, 0x05)                               // syscall
+			a.label(okLbl)
+
 		case ir.OpStoreInt:
 			// mov rax, imm64
 			a.emit(0x48, 0xb8)

@@ -23,6 +23,7 @@ const (
 	OpCreateFileVar
 	OpWriteFile
 	OpDeleteFile
+	OpLink
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -496,6 +497,55 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					Append:       s.Append,
 				})
 			}
+
+		case parser.LinkStmt:
+			var srcPath string
+			var srcIsVar bool
+			var srcBuf int
+			if s.SourceMaybeVar {
+				if sym, ok := l.vars[s.Source]; ok {
+					if sym.typ != parser.TypeString {
+						return fmt.Errorf("line %d:%d: link source %q must be string or set binding", s.Line, s.Col, s.Source)
+					}
+					srcIsVar = true
+					srcBuf = sym.slot
+				} else if files, ok := l.aliases[s.Source]; ok && len(files) > 0 {
+					srcPath = files[0].abs
+				} else {
+					srcPath = s.Source
+				}
+			} else {
+				srcPath = s.Source
+			}
+
+			var destPath string
+			var destIsVar bool
+			var destBuf int
+			if s.DestMaybeVar {
+				if sym, ok := l.vars[s.Dest]; ok {
+					if sym.typ != parser.TypeString {
+						return fmt.Errorf("line %d:%d: link destination %q must be string or set binding", s.Line, s.Col, s.Dest)
+					}
+					destIsVar = true
+					destBuf = sym.slot
+				} else if files, ok := l.aliases[s.Dest]; ok && len(files) > 0 {
+					destPath = files[0].abs
+				} else {
+					destPath = s.Dest
+				}
+			} else {
+				destPath = s.Dest
+			}
+
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:           OpLink,
+				Text:         srcPath,
+				ContentIsVar: srcIsVar,
+				ContentBuf:   srcBuf,
+				Path:         destPath,
+				PathIsVar:    destIsVar,
+				CmdBuf:       destBuf,
+			})
 
 		case parser.DeleteStmt:
 			if s.MaybeVar {
@@ -1031,6 +1081,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: WRITE_FILE append=%v\n", i, instr.Append)
 		case OpDeleteFile:
 			fmt.Fprintf(&sb, "%04d: DELETE_FILE\n", i)
+		case OpLink:
+			fmt.Fprintf(&sb, "%04d: LINK %q -> %q\n", i, instr.Text, instr.Path)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

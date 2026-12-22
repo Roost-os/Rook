@@ -512,3 +512,29 @@ if (is_root()) {
 		t.Fatalf("unexpected branch 1 cond: %#v", is.Branches[1].Cond)
 	}
 }
+
+func TestParseLink(t *testing.T) {
+	src := `
+link: /etc/rook/a.rk -> /tmp/a.rk
+link: srcVar -> dstVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	l0 := prog.Statements[0].(LinkStmt)
+	if l0.Source != "/etc/rook/a.rk" || l0.SourceMaybeVar || l0.Dest != "/tmp/a.rk" || l0.DestMaybeVar {
+		t.Fatalf("unexpected l0: %#v", l0)
+	}
+	l1 := prog.Statements[1].(LinkStmt)
+	if l1.Source != "srcVar" || !l1.SourceMaybeVar || l1.Dest != "dstVar" || !l1.DestMaybeVar {
+		t.Fatalf("unexpected l1: %#v", l1)
+	}
+}

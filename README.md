@@ -10,7 +10,7 @@
 ## Install
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/TattvaOrg/Rook/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/Roost-os/Rook/main/install.sh | sh
 ```
 
 ### [Quick Start](syntax/) | [Commands](cli-flags.md)

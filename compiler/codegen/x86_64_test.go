@@ -7,10 +7,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/TattvaOrg/Rook/compiler/elf"
-	"github.com/TattvaOrg/Rook/compiler/ir"
-	"github.com/TattvaOrg/Rook/compiler/lexer"
-	"github.com/TattvaOrg/Rook/compiler/parser"
+	"github.com/Roost-os/Rook/compiler/elf"
+	"github.com/Roost-os/Rook/compiler/ir"
+	"github.com/Roost-os/Rook/compiler/lexer"
+	"github.com/Roost-os/Rook/compiler/parser"
 )
 
 func compileAndRun(t *testing.T, src string, stdin string) string {

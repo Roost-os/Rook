@@ -25,6 +25,7 @@ const (
 	OpDeleteFile
 	OpLink
 	OpCopyFile
+	OpMoveFile
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -514,6 +515,26 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					Append:       s.Append,
 				})
 			}
+
+		case parser.MoveStmt:
+			srcPath, srcIsVar, srcBuf, err := l.resolvePathOperand(s.Source, s.SourceMaybeVar, "move source", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			destPath, destIsVar, destBuf, err := l.resolvePathOperand(s.Dest, s.DestMaybeVar, "move destination", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:           OpMoveFile,
+				Text:         srcPath,
+				ContentIsVar: srcIsVar,
+				ContentBuf:   srcBuf,
+				Path:         destPath,
+				PathIsVar:    destIsVar,
+				CmdBuf:       destBuf,
+				Append:       s.Append,
+			})
 
 		case parser.CopyStmt:
 			srcPath, srcIsVar, srcBuf, err := l.resolvePathOperand(s.Source, s.SourceMaybeVar, "copy source", s.Line, s.Col)
@@ -1093,6 +1114,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: LINK %q -> %q\n", i, instr.Text, instr.Path)
 		case OpCopyFile:
 			fmt.Fprintf(&sb, "%04d: COPY %q --> %q append=%v\n", i, instr.Text, instr.Path, instr.Append)
+		case OpMoveFile:
+			fmt.Fprintf(&sb, "%04d: MOVE %q --> %q append=%v\n", i, instr.Text, instr.Path, instr.Append)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

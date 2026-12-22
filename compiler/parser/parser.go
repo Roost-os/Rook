@@ -148,6 +148,19 @@ type CopyStmt struct {
 
 func (CopyStmt) stmtNode() {}
 
+// MoveStmt represents `move: <source> --> <dest> overwrite|append`.
+type MoveStmt struct {
+	Source         string
+	SourceMaybeVar bool
+	Dest           string
+	DestMaybeVar   bool
+	Append         bool
+	Line           int
+	Col            int
+}
+
+func (MoveStmt) stmtNode() {}
+
 // DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
 type DeclStmt struct {
 	Type     VarType
@@ -646,6 +659,29 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, fmt.Errorf("line %d:%d: edit target %q does not match write target %q", tok.Line, tok.Col, targetTok.Literal, ws.Target)
 		}
 		return ws, nil
+
+	case "move":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'move'", tok.Line, tok.Col)
+		}
+		p.next()
+		src, srcMaybeVar, err := p.parseArrowSource("move", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
+		}
+		dest, destMaybeVar, appendMode, err := p.parseDestWithMode("move", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
+		}
+		return MoveStmt{
+			Source:         src,
+			SourceMaybeVar: srcMaybeVar,
+			Dest:           dest,
+			DestMaybeVar:   destMaybeVar,
+			Append:         appendMode,
+			Line:           tok.Line,
+			Col:            tok.Col,
+		}, nil
 
 	case "copy":
 		if p.peek().Type != lexer.TokenColon {

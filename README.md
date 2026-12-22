@@ -1,5 +1,5 @@
 <div align=center>
-<img width="200" alt="rook" src="https://github.com/user-attachments/assets/28c540c9-eef0-4ddd-99e1-e85713dac5ba" />
+<img width="300" alt="rookk" src="https://github.com/user-attachments/assets/7244ff53-dd8d-4676-8ca8-62f6ac3c840e" />
 </div>
 
 # Rook

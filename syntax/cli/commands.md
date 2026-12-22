@@ -35,3 +35,21 @@ loop(n) {
 ```
 
 - If the entered command line is empty, `run()` skips execution safely.
+
+## Capturing Command Output (`capture:`)
+
+Use `capture: '<cmd>' --> <var>` (or a `string` variable for `<cmd>`) to run a command and store its stdout (up to 255 bytes, with trailing newlines stripped) into a declared `string` variable:
+
+```rook
+string kernel
+capture: 'uname -r' --> kernel
+show: kernel
+
+string cmd = "whoami"
+string user
+capture: cmd --> user
+show: user
+```
+
+- Also updates `status` with the command's exit code.
+- Supports `--dry` (prints `[dry-run] capture <cmd>` and skips execution).

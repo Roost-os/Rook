@@ -314,7 +314,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpLink:
 			needPrintString = true
 			needPrintRaw = true
-		case ir.OpCopyFile:
+		case ir.OpCopyFile, ir.OpMoveFile:
 			needCopyFile = true
 			needPrintString = true
 			needPrintRaw = true
@@ -529,45 +529,55 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.label(doneLbl)
 
 		case ir.OpCopyFile:
-			modeStr := " overwrite"
+			normalLbl, doneLbl := emitDryArrowOp(a, dryFlagOff, "copy ", cmdBufOff, instr)
+			a.label(normalLbl)
+			emitLoadSrcDest(a, cmdBufOff, instr)
 			flags := uint32(0x241) // O_WRONLY | O_CREAT | O_TRUNC
 			if instr.Append {
-				modeStr = " append"
 				flags = 0x441 // O_WRONLY | O_CREAT | O_APPEND
-			}
-			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "copy ")
-			emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
-			arrowOff := a.addRodata([]byte(" --> "))
-			a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
-			a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
-			a.leaRodata(0x35, arrowOff)
-			a.emit(0x48, 0xc7, 0xc2, 0x05, 0, 0, 0)
-			a.emit(0x0f, 0x05)
-			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, false)
-			modeOff := a.addRodata([]byte(modeStr + "\n"))
-			a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
-			a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
-			a.leaRodata(0x35, modeOff)
-			a.emit(0x48, 0xc7, 0xc2)
-			a.emitU32(uint32(len(modeStr) + 1))
-			a.emit(0x0f, 0x05)
-			a.jmp(doneLbl)
-			a.label(normalLbl)
-			if instr.ContentIsVar {
-				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
-			} else {
-				sOff := a.addRodata(append([]byte(instr.Text), 0))
-				a.leaRodata(0x3d, sOff)
-			}
-			if instr.PathIsVar {
-				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + destBuf]
-			} else {
-				dOff := a.addRodata(append([]byte(instr.Path), 0))
-				a.leaRodata(0x35, dOff)
 			}
 			a.emit(0x49, 0xc7, 0xc0) // mov r8, flags
 			a.emitU32(flags)
 			a.call("fn_copy_file")
+			a.label(doneLbl)
+
+		case ir.OpMoveFile:
+			normalLbl, doneLbl := emitDryArrowOp(a, dryFlagOff, "move ", cmdBufOff, instr)
+			a.label(normalLbl)
+			if instr.Append {
+				emitLoadSrcDest(a, cmdBufOff, instr)
+				a.emit(0x49, 0xc7, 0xc0)
+				a.emitU32(0x441) // O_WRONLY | O_CREAT | O_APPEND
+				a.call("fn_copy_file")
+				emitUnlinkSrc(a, cmdBufOff, instr)
+			} else {
+				// Try sys_renameat(AT_FDCWD, src, AT_FDCWD, dst) (264 = 0x108)
+				if instr.ContentIsVar {
+					a.leaBss(0x35, cmdBufOff+instr.ContentBuf*256) // rsi = src
+				} else {
+					sOff := a.addRodata(append([]byte(instr.Text), 0))
+					a.leaRodata(0x35, sOff)
+				}
+				if instr.PathIsVar {
+					a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // rax = dst
+				} else {
+					dOff := a.addRodata(append([]byte(instr.Path), 0))
+					a.leaRodata(0x05, dOff)
+				}
+				a.emit(0x49, 0x89, 0xc2)                         // mov r10, rax (newname)
+				a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+				a.emit(0x48, 0xc7, 0xc2, 0x9c, 0xff, 0xff, 0xff) // mov rdx, -100 (AT_FDCWD)
+				a.emit(0x48, 0xc7, 0xc0, 0x08, 0x01, 0x00, 0x00) // mov rax, 264 (sys_renameat)
+				a.emit(0x0f, 0x05)                               // syscall
+				a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+				a.jcc(0x89, doneLbl)                             // jns doneLbl
+				// Fallback (e.g. EXDEV across filesystems): copy + unlink
+				emitLoadSrcDest(a, cmdBufOff, instr)
+				a.emit(0x49, 0xc7, 0xc0)
+				a.emitU32(0x241) // O_WRONLY | O_CREAT | O_TRUNC
+				a.call("fn_copy_file")
+				emitUnlinkSrc(a, cmdBufOff, instr)
+			}
 			a.label(doneLbl)
 
 		case ir.OpStoreInt:
@@ -1332,6 +1342,59 @@ func emitDryPrintTarget(a *asm, isVar bool, bufOff int, lit string, withNewline 
 	} else {
 		a.call("fn_print_raw")
 	}
+}
+
+func emitDryArrowOp(a *asm, dryFlagOff int, verb string, cmdBufOff int, instr ir.Instr) (string, string) {
+	modeStr := " overwrite"
+	if instr.Append {
+		modeStr = " append"
+	}
+	normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, verb)
+	emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
+	arrowOff := a.addRodata([]byte(" --> "))
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, arrowOff)
+	a.emit(0x48, 0xc7, 0xc2, 0x05, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, false)
+	modeOff := a.addRodata([]byte(modeStr + "\n"))
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, modeOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(modeStr) + 1))
+	a.emit(0x0f, 0x05)
+	a.jmp(doneLbl)
+	return normalLbl, doneLbl
+}
+
+func emitLoadSrcDest(a *asm, cmdBufOff int, instr ir.Instr) {
+	if instr.ContentIsVar {
+		a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
+	} else {
+		sOff := a.addRodata(append([]byte(instr.Text), 0))
+		a.leaRodata(0x3d, sOff)
+	}
+	if instr.PathIsVar {
+		a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + destBuf]
+	} else {
+		dOff := a.addRodata(append([]byte(instr.Path), 0))
+		a.leaRodata(0x35, dOff)
+	}
+}
+
+func emitUnlinkSrc(a *asm, cmdBufOff int, instr ir.Instr) {
+	if instr.ContentIsVar {
+		a.leaBss(0x35, cmdBufOff+instr.ContentBuf*256)
+	} else {
+		sOff := a.addRodata(append([]byte(instr.Text), 0))
+		a.leaRodata(0x35, sOff)
+	}
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x48, 0xc7, 0xc2, 0x00, 0x00, 0x00, 0x00) // mov rdx, 0
+	a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
+	a.emit(0x0f, 0x05)
 }
 
 // emitCreateFileHelper emits fn_create_file(rax = pathPtr):

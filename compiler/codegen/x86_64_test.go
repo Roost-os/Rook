@@ -714,3 +714,50 @@ show: "ok"
 		t.Fatalf("append = (%q, %v), want %q", string(bApp), err, "first\nhello\n")
 	}
 }
+
+func TestMoveFile(t *testing.T) {
+	dir := t.TempDir()
+	srcOver := filepath.Join(dir, "src1.txt")
+	dstOver := filepath.Join(dir, "dst1.txt")
+	if err := os.WriteFile(srcOver, []byte("moved1\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	if err := os.WriteFile(dstOver, []byte("old1\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	srcApp := filepath.Join(dir, "src2.txt")
+	dstApp := filepath.Join(dir, "dst2.txt")
+	if err := os.WriteFile(srcApp, []byte("part2\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	if err := os.WriteFile(dstApp, []byte("part1\n"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+
+	src := `
+move: ` + srcOver + ` --> ` + dstOver + ` overwrite
+string s = "` + srcApp + `"
+string d = "` + dstApp + `"
+move: s --> d append
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	if _, err := os.Stat(srcOver); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed after move overwrite", srcOver)
+	}
+	if _, err := os.Stat(srcApp); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed after move append", srcApp)
+	}
+	b1, err := os.ReadFile(dstOver)
+	if err != nil || string(b1) != "moved1\n" {
+		t.Fatalf("dstOver = (%q, %v), want %q", string(b1), err, "moved1\n")
+	}
+	b2, err := os.ReadFile(dstApp)
+	if err != nil || string(b2) != "part1\npart2\n" {
+		t.Fatalf("dstApp = (%q, %v), want %q", string(b2), err, "part1\npart2\n")
+	}
+}

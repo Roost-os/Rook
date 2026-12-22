@@ -564,3 +564,29 @@ copy: srcVar --> dstVar append
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseMove(t *testing.T) {
+	src := `
+move: /tmp/a.txt --> /tmp/b.txt overwrite
+move: srcVar --> dstVar append
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	m0 := prog.Statements[0].(MoveStmt)
+	if m0.Source != "/tmp/a.txt" || m0.Dest != "/tmp/b.txt" || m0.Append {
+		t.Fatalf("unexpected m0: %#v", m0)
+	}
+	m1 := prog.Statements[1].(MoveStmt)
+	if m1.Source != "srcVar" || !m1.SourceMaybeVar || m1.Dest != "dstVar" || !m1.DestMaybeVar || !m1.Append {
+		t.Fatalf("unexpected m1: %#v", m1)
+	}
+}

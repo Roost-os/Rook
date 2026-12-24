@@ -616,3 +616,35 @@ capture: cmdVar --> out
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseWhen(t *testing.T) {
+	src := `
+when (exists(a)) --> run: 'ls'
+when (a > 5) --> show: "big"
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	w0 := prog.Statements[0].(WhenStmt)
+	if w0.Cond.Kind != "exists" || w0.Cond.Target != "a" {
+		t.Fatalf("unexpected w0 cond: %#v", w0.Cond)
+	}
+	if _, ok := w0.Body.(RunStmt); !ok {
+		t.Fatalf("expected RunStmt body, got %T", w0.Body)
+	}
+	w1 := prog.Statements[1].(WhenStmt)
+	if w1.Cond.Op != ">" {
+		t.Fatalf("unexpected w1 cond: %#v", w1.Cond)
+	}
+	if _, ok := w1.Body.(ShowStmt); !ok {
+		t.Fatalf("expected ShowStmt body, got %T", w1.Body)
+	}
+}

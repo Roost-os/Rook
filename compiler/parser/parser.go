@@ -274,6 +274,16 @@ type IfStmt struct {
 
 func (IfStmt) stmtNode() {}
 
+// WhenStmt represents `when (<cond>) --> <stmt>`.
+type WhenStmt struct {
+	Cond CondExpr
+	Body Stmt
+	Line int
+	Col  int
+}
+
+func (WhenStmt) stmtNode() {}
+
 // IncludeStmt represents `include { path=... }`.
 type IncludeStmt struct {
 	Paths []string
@@ -1015,6 +1025,27 @@ func (p *parser) parseStmt() (Stmt, error) {
 
 	case "if":
 		return p.parseIf(tok)
+
+	case "when":
+		cond, err := p.parseCondExpr()
+		if err != nil {
+			return nil, err
+		}
+		if p.peek().Type != lexer.TokenMinusMinus {
+			t := p.peek()
+			return nil, fmt.Errorf("line %d:%d: expected '-->' after when condition, got %q", t.Line, t.Col, t.Literal)
+		}
+		p.next()
+		if p.peek().Type != lexer.TokenGt {
+			t := p.peek()
+			return nil, fmt.Errorf("line %d:%d: expected '>' in '-->', got %q", t.Line, t.Col, t.Literal)
+		}
+		p.next()
+		body, err := p.parseStmt()
+		if err != nil {
+			return nil, err
+		}
+		return WhenStmt{Cond: cond, Body: body, Line: tok.Line, Col: tok.Col}, nil
 
 	case "break":
 		if err := p.expectEndOfStmt(); err != nil {

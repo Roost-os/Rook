@@ -779,3 +779,36 @@ show: status
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestWhenStmt(t *testing.T) {
+	dir := t.TempDir()
+	present := filepath.Join(dir, "present.txt")
+	if err := os.WriteFile(present, []byte("ok"), 0644); err != nil {
+		t.Fatalf("write failed: %v", err)
+	}
+	missing := filepath.Join(dir, "missing.txt")
+
+	src := `
+int a = 10
+when (a > 5) --> show: "gt5"
+when (a < 5) --> show: "bad"
+string p = "` + present + `"
+string m = "` + missing + `"
+when (exists(p)) --> show: "p_ok"
+when (!exists(m)) --> create: ` + missing + `
+when (exists(m)) --> show: "m_created"
+run: 'true'
+when (status == 0) --> show: "status_ok"
+when (!is_root()) --> show: "not_root"
+when (is_root()) --> show: "is_root"
+`
+	got := compileAndRun(t, src, "")
+	rootLine := "not_root\n"
+	if os.Geteuid() == 0 {
+		rootLine = "is_root\n"
+	}
+	want := "gt5\np_ok\nm_created\nstatus_ok\n" + rootLine
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

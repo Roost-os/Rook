@@ -846,6 +846,16 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			}
 			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: endLbl})
 
+		case parser.WhenStmt:
+			endLbl := l.newLabel("when_end")
+			if err := l.emitCondJump(s.Cond, endLbl, true, s.Line, s.Col); err != nil {
+				return err
+			}
+			if err := l.lowerStmts([]parser.Stmt{s.Body}); err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: endLbl})
+
 		case parser.IncludeStmt:
 			files, err := l.loadIncludes([]parser.IncludeStmt{s})
 			if err != nil {

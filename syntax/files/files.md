@@ -1,4 +1,4 @@
-# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`, `mkdir:`, `rmdir:`)
+# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`, `mkdir:`, `rmdir:`, `chmod:`, `chown:`)
 
 Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `read`, `write`, `close`, `unlinkat`, `symlinkat`, `renameat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
 
@@ -101,4 +101,23 @@ Removes an empty directory, or use `rmdir: -r` to remove a directory and all its
 ```rook
 rmdir: /tmp/rook/empty_dir
 rmdir: -r /tmp/rook/app
+```
+
+## `chmod:`
+
+Sets file or directory permissions using an octal mode (`0755`, `644`, etc.). Supports literal paths, `string` variables, `set` bindings, and `--dry`:
+
+```rook
+chmod: 0755 --> /tmp/rook/run.sh
+chmod: 600 --> cfg
+```
+
+## `chown:`
+
+Sets file or directory ownership using numeric IDs (`uid:gid`) or user/group names (`user`, `user:group`). Supports literal paths, `string` variables, `set` bindings, and `--dry`:
+
+```rook
+chown: 1000:1000 --> /tmp/rook/app.rk
+chown: root:root --> cfg
+chown: root --> /tmp/rook/run.sh
 ```

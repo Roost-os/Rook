@@ -812,3 +812,59 @@ when (is_root()) --> show: "is_root"
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func compileBin(t *testing.T, src string) string {
+	t.Helper()
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := parser.Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	mod, err := ir.Lower(prog)
+	if err != nil {
+		t.Fatalf("lower failed: %v", err)
+	}
+	code, bssSize, err := CompileX86_64(mod)
+	if err != nil {
+		t.Fatalf("compile failed: %v", err)
+	}
+	elfBytes := elf.BuildExecutable(code, bssSize)
+	bin := filepath.Join(t.TempDir(), "app")
+	if err := os.WriteFile(bin, elfBytes, 0755); err != nil {
+		t.Fatalf("write bin failed: %v", err)
+	}
+	return bin
+}
+
+func TestExitStmt(t *testing.T) {
+	bin1 := compileBin(t, `
+show: "before"
+exit: 7
+show: "after"
+`)
+	cmd1 := exec.Command(bin1)
+	out1, err1 := cmd1.CombinedOutput()
+	if err1 == nil {
+		t.Fatalf("expected non-zero exit")
+	}
+	if cmd1.ProcessState.ExitCode() != 7 || string(out1) != "before\n" {
+		t.Fatalf("got code=%d out=%q, want code=7 out=%q", cmd1.ProcessState.ExitCode(), string(out1), "before\n")
+	}
+
+	bin2 := compileBin(t, `
+run: 'exit 23'
+when (status != 0) --> exit: status
+show: "unreachable"
+`)
+	cmd2 := exec.Command(bin2)
+	out2, err2 := cmd2.CombinedOutput()
+	if err2 == nil {
+		t.Fatalf("expected non-zero exit")
+	}
+	if cmd2.ProcessState.ExitCode() != 23 || string(out2) != "" {
+		t.Fatalf("got code=%d out=%q, want code=23 out=\"\"", cmd2.ProcessState.ExitCode(), string(out2))
+	}
+}

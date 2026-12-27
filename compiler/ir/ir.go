@@ -867,10 +867,11 @@ func LowerWithDir(prog *parser.Program, baseDir string) (*Module, error) {
 	seq := 0
 	l := &lowerer{
 		mod: &Module{
-			NumSlots: 1, // slot 0 is reserved for built-in `status`
+			NumSlots: 2, // slot 0 = status, slot 1 = argc
 		},
 		vars: map[string]varSym{
 			"status": {typ: parser.TypeInt, slot: 0},
+			"argc":   {typ: parser.TypeInt, slot: 1},
 		},
 		lets:          make(map[string][]includedFile),
 		aliases:       make(map[string][]includedFile),

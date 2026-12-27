@@ -27,6 +27,7 @@ const (
 	OpMkdir
 	OpRmdir
 	OpChmod
+	OpChown
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -437,6 +438,21 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Op:        OpChmod,
 				Text:      s.ModeText,
 				IntVal:    int64(s.Mode),
+				Path:      p,
+				PathIsVar: isVar,
+				CmdBuf:    buf,
+			})
+
+		case parser.ChownStmt:
+			p, isVar, buf, err := l.resolvePathOperand(s.Target, s.MaybeVar, "chown target", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:        OpChown,
+				Text:      s.OwnerSpec,
+				IntVal:    (int64(s.UID) << 32) | int64(s.GID),
+				Append:    s.Numeric,
 				Path:      p,
 				PathIsVar: isVar,
 				CmdBuf:    buf,
@@ -1013,6 +1029,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: RMDIR %q recursive=%v\n", i, instr.Path, instr.Append)
 		case OpChmod:
 			fmt.Fprintf(&sb, "%04d: CHMOD %s --> %q\n", i, instr.Text, instr.Path)
+		case OpChown:
+			fmt.Fprintf(&sb, "%04d: CHOWN %s --> %q\n", i, instr.Text, instr.Path)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

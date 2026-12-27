@@ -44,3 +44,42 @@ func (p *parser) parseGetEnv(tok lexer.Token) (GetEnvStmt, error) {
 	}
 	return GetEnvStmt{Key: keyTok.Literal, Target: targetTok.Literal, Line: tok.Line, Col: tok.Col}, nil
 }
+
+// SetEnvStmt represents `set_env: KEY = "value"` or `set_env: KEY = strVar`.
+type SetEnvStmt struct {
+	Key   string
+	Value string
+	IsVar bool
+	Line  int
+	Col   int
+}
+
+func (SetEnvStmt) stmtNode() {}
+
+func (p *parser) parseSetEnv(tok lexer.Token) (SetEnvStmt, error) {
+	if p.peek().Type != lexer.TokenColon {
+		return SetEnvStmt{}, fmt.Errorf("line %d:%d: expected ':' after 'set_env'", tok.Line, tok.Col)
+	}
+	p.next()
+	keyTok := p.next()
+	if keyTok.Type != lexer.TokenIdent && keyTok.Type != lexer.TokenString && keyTok.Type != lexer.TokenSingleString {
+		return SetEnvStmt{}, fmt.Errorf("line %d:%d: expected environment variable name after 'set_env:', got %q", keyTok.Line, keyTok.Col, keyTok.Literal)
+	}
+	eqTok := p.next()
+	if eqTok.Type != lexer.TokenEqual {
+		return SetEnvStmt{}, fmt.Errorf("line %d:%d: expected '=' after env key, got %q", eqTok.Line, eqTok.Col, eqTok.Literal)
+	}
+	valTok := p.next()
+	var isVar bool
+	switch valTok.Type {
+	case lexer.TokenString, lexer.TokenSingleString:
+	case lexer.TokenIdent:
+		isVar = true
+	default:
+		return SetEnvStmt{}, fmt.Errorf("line %d:%d: expected string or variable after '=', got %q", valTok.Line, valTok.Col, valTok.Literal)
+	}
+	if err := p.expectEndOfStmt(); err != nil {
+		return SetEnvStmt{}, err
+	}
+	return SetEnvStmt{Key: keyTok.Literal, Value: valTok.Literal, IsVar: isVar, Line: tok.Line, Col: tok.Col}, nil
+}

@@ -837,3 +837,26 @@ chown: 0:0 --> fileVar
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseChownNames(t *testing.T) {
+	src := `
+chown: root:root --> /tmp/app.rk
+chown: root --> fileVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	c0 := prog.Statements[0].(ChownStmt)
+	if c0.Numeric || c0.OwnerSpec != "root:root" || c0.Target != "/tmp/app.rk" {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(ChownStmt)
+	if c1.Numeric || c1.OwnerSpec != "root" || c1.Target != "fileVar" || !c1.MaybeVar {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

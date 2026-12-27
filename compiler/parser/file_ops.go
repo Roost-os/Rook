@@ -134,26 +134,39 @@ func (p *parser) parseChown(tok lexer.Token) (ChownStmt, error) {
 	}
 	p.next()
 	uidTok := p.next()
-	if uidTok.Type != lexer.TokenInt {
-		return ChownStmt{}, fmt.Errorf("line %d:%d: expected uid after 'chown:', got %q", uidTok.Line, uidTok.Col, uidTok.Literal)
+	if uidTok.Type != lexer.TokenInt && uidTok.Type != lexer.TokenIdent {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected user or uid after 'chown:', got %q", uidTok.Line, uidTok.Col, uidTok.Literal)
 	}
-	uid, err := strconv.ParseUint(uidTok.Literal, 10, 32)
-	if err != nil {
-		return ChownStmt{}, fmt.Errorf("line %d:%d: invalid uid %q: %v", uidTok.Line, uidTok.Col, uidTok.Literal, err)
+	var gidTok lexer.Token
+	hasGroup := false
+	if p.peek().Type == lexer.TokenColon {
+		p.next()
+		gidTok = p.next()
+		if gidTok.Type != lexer.TokenInt && gidTok.Type != lexer.TokenIdent {
+			return ChownStmt{}, fmt.Errorf("line %d:%d: expected group or gid after ':', got %q", gidTok.Line, gidTok.Col, gidTok.Literal)
+		}
+		hasGroup = true
 	}
-	if p.peek().Type != lexer.TokenColon {
-		t := p.peek()
-		return ChownStmt{}, fmt.Errorf("line %d:%d: expected ':' after uid in chown, got %q", t.Line, t.Col, t.Literal)
+
+	numeric := false
+	var uid, gid uint64
+	ownerSpec := uidTok.Literal
+	if hasGroup {
+		ownerSpec += ":" + gidTok.Literal
 	}
-	p.next()
-	gidTok := p.next()
-	if gidTok.Type != lexer.TokenInt {
-		return ChownStmt{}, fmt.Errorf("line %d:%d: expected gid after ':', got %q", gidTok.Line, gidTok.Col, gidTok.Literal)
+	if uidTok.Type == lexer.TokenInt && hasGroup && gidTok.Type == lexer.TokenInt {
+		var err error
+		uid, err = strconv.ParseUint(uidTok.Literal, 10, 32)
+		if err != nil {
+			return ChownStmt{}, fmt.Errorf("line %d:%d: invalid uid %q: %v", uidTok.Line, uidTok.Col, uidTok.Literal, err)
+		}
+		gid, err = strconv.ParseUint(gidTok.Literal, 10, 32)
+		if err != nil {
+			return ChownStmt{}, fmt.Errorf("line %d:%d: invalid gid %q: %v", gidTok.Line, gidTok.Col, gidTok.Literal, err)
+		}
+		numeric = true
 	}
-	gid, err := strconv.ParseUint(gidTok.Literal, 10, 32)
-	if err != nil {
-		return ChownStmt{}, fmt.Errorf("line %d:%d: invalid gid %q: %v", gidTok.Line, gidTok.Col, gidTok.Literal, err)
-	}
+
 	if p.peek().Type != lexer.TokenMinusMinus {
 		t := p.peek()
 		return ChownStmt{}, fmt.Errorf("line %d:%d: expected '-->' after owner, got %q", t.Line, t.Col, t.Literal)
@@ -169,10 +182,10 @@ func (p *parser) parseChown(tok lexer.Token) (ChownStmt, error) {
 		return ChownStmt{}, err
 	}
 	return ChownStmt{
-		OwnerSpec: uidTok.Literal + ":" + gidTok.Literal,
+		OwnerSpec: ownerSpec,
 		UID:       uint32(uid),
 		GID:       uint32(gid),
-		Numeric:   true,
+		Numeric:   numeric,
 		Target:    target,
 		MaybeVar:  maybeVar,
 		Line:      tok.Line,

@@ -349,3 +349,53 @@ func emitRmdirRecHelper(a *asm, envpOff int, runArgvOff int, wstatusOff int) {
 	a.label("rm_done")
 	a.emit(0xc3)
 }
+
+func emitChownNameHelper(a *asm, envpOff int, runArgvOff int, wstatusOff int) {
+	chownOff := a.addRodata([]byte("/bin/chown\x00"))
+
+	// fn_chown_name(rax = ownerSpecPtr, rdi = pathPtr)
+	a.label("fn_chown_name")
+	a.leaBss(0x1d, runArgvOff)                 // lea rbx, [rip + runArgvOff]
+	a.leaRodata(0x0d, chownOff)                // lea rcx, [rip + chownOff]
+	a.emit(0x48, 0x89, 0x0b)                   // mov [rbx], rcx
+	a.emit(0x48, 0x89, 0x43, 0x08)             // mov [rbx + 8], rax
+	a.emit(0x48, 0x89, 0x7b, 0x10)             // mov [rbx + 16], rdi
+	a.emit(0x48, 0xc7, 0x43, 0x18, 0, 0, 0, 0) // mov qword [rbx + 24], 0
+
+	// sys_fork (57)
+	a.emit(0x48, 0xc7, 0xc0, 0x39, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0x85, 0xc0) // test rax, rax
+	a.jcc(0x84, "cn_child")
+	a.jcc(0x8c, "cn_done")
+
+	// Parent: sys_wait4(pid, &wstatus, 0, NULL)
+	a.emit(0x48, 0x89, 0xc7)                // mov rdi, rax
+	a.leaBss(0x35, wstatusOff)              // lea rsi, [rip + wstatusOff]
+	a.emit(0x31, 0xd2)                      // xor edx, edx
+	a.emit(0x45, 0x31, 0xd2)                // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x3d, 0, 0, 0) // mov rax, 61
+	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+
+	a.label("cn_child")
+	a.leaRodata(0x3d, chownOff)
+	a.leaBss(0x35, runArgvOff)
+	a.emit(0x48, 0x8b, 0x15)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     envpOff,
+	})
+	a.emit(0x48, 0xc7, 0xc0, 0x3b, 0, 0, 0) // sys_execve
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0xc7, 0xc0, 0x3c, 0, 0, 0) // exit(127)
+	a.emit(0x48, 0xc7, 0xc7, 0x7f, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	a.label("cn_done")
+	a.emit(0xc3)
+}

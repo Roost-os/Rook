@@ -285,7 +285,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	argvBaseOff := dryFlagOff + 8
 	bssSize := uint64(argvBaseOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -321,9 +321,16 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintString = true
 		case ir.OpDeleteFile:
 			needPrintString = true
-		case ir.OpChmod, ir.OpChown:
+		case ir.OpChmod:
 			needPrintString = true
 			needPrintRaw = true
+		case ir.OpChown:
+			needPrintString = true
+			needPrintRaw = true
+			if !instr.Append {
+				needChownName = true
+				needRun = true
+			}
 		case ir.OpRmdir:
 			needPrintString = true
 			if instr.Append {
@@ -540,22 +547,34 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
 			a.jmp(doneLbl)
 			a.label(normalLbl)
-			uid := uint32(instr.IntVal >> 32)
-			gid := uint32(instr.IntVal & 0xffffffff)
-			if instr.PathIsVar {
-				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			if instr.Append {
+				uid := uint32(instr.IntVal >> 32)
+				gid := uint32(instr.IntVal & 0xffffffff)
+				if instr.PathIsVar {
+					a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+				} else {
+					pOff := a.addRodata(append([]byte(instr.Path), 0))
+					a.leaRodata(0x35, pOff)
+				}
+				a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+				a.emit(0x48, 0xc7, 0xc2)                         // mov rdx, uid
+				a.emitU32(uid)
+				a.emit(0x49, 0xc7, 0xc2) // mov r10, gid
+				a.emitU32(gid)
+				a.emit(0x45, 0x31, 0xc0)                         // xor r8d, r8d (flags = 0)
+				a.emit(0x48, 0xc7, 0xc0, 0x04, 0x01, 0x00, 0x00) // mov rax, 260 (sys_fchownat)
+				a.emit(0x0f, 0x05)                               // syscall
 			} else {
-				pOff := a.addRodata(append([]byte(instr.Path), 0))
-				a.leaRodata(0x35, pOff)
+				ownerOff := a.addRodata(append([]byte(instr.Text), 0))
+				a.leaRodata(0x05, ownerOff) // lea rax, [rip + ownerOff]
+				if instr.PathIsVar {
+					a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + pathBuf]
+				} else {
+					pOff := a.addRodata(append([]byte(instr.Path), 0))
+					a.leaRodata(0x3d, pOff)
+				}
+				a.call("fn_chown_name")
 			}
-			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
-			a.emit(0x48, 0xc7, 0xc2)                         // mov rdx, uid
-			a.emitU32(uid)
-			a.emit(0x49, 0xc7, 0xc2) // mov r10, gid
-			a.emitU32(gid)
-			a.emit(0x45, 0x31, 0xc0)                         // xor r8d, r8d (flags = 0)
-			a.emit(0x48, 0xc7, 0xc0, 0x04, 0x01, 0x00, 0x00) // mov rax, 260 (sys_fchownat)
-			a.emit(0x0f, 0x05)                               // syscall
 			a.label(doneLbl)
 
 		case ir.OpWriteFile:
@@ -924,6 +943,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needRmdirRec {
 		emitRmdirRecHelper(a, envpOff, runArgvOff, wstatusOff)
+	}
+	if needChownName {
+		emitChownNameHelper(a, envpOff, runArgvOff, wstatusOff)
 	}
 	if needWriteFile {
 		emitWriteFileHelper(a)

@@ -626,6 +626,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 	case "chmod":
 		return p.parseChmod(tok)
 
+	case "chown":
+		return p.parseChown(tok)
+
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)

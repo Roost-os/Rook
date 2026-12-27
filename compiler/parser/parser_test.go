@@ -814,3 +814,26 @@ chmod: 644 --> fileVar
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseChownNumeric(t *testing.T) {
+	src := `
+chown: 1000:1000 --> /tmp/app.rk
+chown: 0:0 --> fileVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	c0 := prog.Statements[0].(ChownStmt)
+	if !c0.Numeric || c0.UID != 1000 || c0.GID != 1000 || c0.Target != "/tmp/app.rk" {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(ChownStmt)
+	if !c1.Numeric || c1.UID != 0 || c1.GID != 0 || c1.Target != "fileVar" || !c1.MaybeVar {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

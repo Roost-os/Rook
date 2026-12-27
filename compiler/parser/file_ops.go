@@ -41,6 +41,20 @@ type ChmodStmt struct {
 
 func (ChmodStmt) stmtNode() {}
 
+// ChownStmt represents `chown: 1000:1000 --> <target>` or `chown: user[:group] --> <target>`.
+type ChownStmt struct {
+	OwnerSpec string
+	UID       uint32
+	GID       uint32
+	Numeric   bool
+	Target    string
+	MaybeVar  bool
+	Line      int
+	Col       int
+}
+
+func (ChownStmt) stmtNode() {}
+
 func (p *parser) parseTargetOperand(op string, tok lexer.Token) (string, bool, error) {
 	if p.peek().Type != lexer.TokenColon {
 		return "", false, fmt.Errorf("line %d:%d: expected ':' after '%s'", tok.Line, tok.Col, op)
@@ -111,6 +125,58 @@ func (p *parser) parseChmod(tok lexer.Token) (ChmodStmt, error) {
 		MaybeVar: maybeVar,
 		Line:     tok.Line,
 		Col:      tok.Col,
+	}, nil
+}
+
+func (p *parser) parseChown(tok lexer.Token) (ChownStmt, error) {
+	if p.peek().Type != lexer.TokenColon {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected ':' after 'chown'", tok.Line, tok.Col)
+	}
+	p.next()
+	uidTok := p.next()
+	if uidTok.Type != lexer.TokenInt {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected uid after 'chown:', got %q", uidTok.Line, uidTok.Col, uidTok.Literal)
+	}
+	uid, err := strconv.ParseUint(uidTok.Literal, 10, 32)
+	if err != nil {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: invalid uid %q: %v", uidTok.Line, uidTok.Col, uidTok.Literal, err)
+	}
+	if p.peek().Type != lexer.TokenColon {
+		t := p.peek()
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected ':' after uid in chown, got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	gidTok := p.next()
+	if gidTok.Type != lexer.TokenInt {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected gid after ':', got %q", gidTok.Line, gidTok.Col, gidTok.Literal)
+	}
+	gid, err := strconv.ParseUint(gidTok.Literal, 10, 32)
+	if err != nil {
+		return ChownStmt{}, fmt.Errorf("line %d:%d: invalid gid %q: %v", gidTok.Line, gidTok.Col, gidTok.Literal, err)
+	}
+	if p.peek().Type != lexer.TokenMinusMinus {
+		t := p.peek()
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected '-->' after owner, got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	if p.peek().Type != lexer.TokenGt {
+		t := p.peek()
+		return ChownStmt{}, fmt.Errorf("line %d:%d: expected '>' in '-->', got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	target, maybeVar, err := p.parseTargetValue("chown", tok)
+	if err != nil {
+		return ChownStmt{}, err
+	}
+	return ChownStmt{
+		OwnerSpec: uidTok.Literal + ":" + gidTok.Literal,
+		UID:       uint32(uid),
+		GID:       uint32(gid),
+		Numeric:   true,
+		Target:    target,
+		MaybeVar:  maybeVar,
+		Line:      tok.Line,
+		Col:       tok.Col,
 	}, nil
 }
 

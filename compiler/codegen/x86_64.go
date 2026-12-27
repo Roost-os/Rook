@@ -321,7 +321,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintString = true
 		case ir.OpDeleteFile:
 			needPrintString = true
-		case ir.OpChmod:
+		case ir.OpChmod, ir.OpChown:
 			needPrintString = true
 			needPrintRaw = true
 		case ir.OpRmdir:
@@ -532,6 +532,29 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.emitU32(uint32(instr.IntVal))
 			a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d (flags = 0)
 			a.emit(0x48, 0xc7, 0xc0, 0x0c, 0x01, 0x00, 0x00) // mov rax, 268 (sys_fchmodat)
+			a.emit(0x0f, 0x05)                               // syscall
+			a.label(doneLbl)
+
+		case ir.OpChown:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "chown "+instr.Text+" --> ")
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			uid := uint32(instr.IntVal >> 32)
+			gid := uint32(instr.IntVal & 0xffffffff)
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, pOff)
+			}
+			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+			a.emit(0x48, 0xc7, 0xc2)                         // mov rdx, uid
+			a.emitU32(uid)
+			a.emit(0x49, 0xc7, 0xc2) // mov r10, gid
+			a.emitU32(gid)
+			a.emit(0x45, 0x31, 0xc0)                         // xor r8d, r8d (flags = 0)
+			a.emit(0x48, 0xc7, 0xc0, 0x04, 0x01, 0x00, 0x00) // mov rax, 260 (sys_fchownat)
 			a.emit(0x0f, 0x05)                               // syscall
 			a.label(doneLbl)
 

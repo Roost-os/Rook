@@ -25,6 +25,7 @@ const (
 	OpCopyFile
 	OpMoveFile
 	OpMkdir
+	OpRmdir
 	OpStoreInt
 	OpStoreFloat
 	OpStoreString
@@ -411,6 +412,19 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Path:      p,
 				PathIsVar: isVar,
 				CmdBuf:    buf,
+			})
+
+		case parser.RmdirStmt:
+			p, isVar, buf, err := l.resolvePathOperand(s.Target, s.MaybeVar, "rmdir target", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:        OpRmdir,
+				Path:      p,
+				PathIsVar: isVar,
+				CmdBuf:    buf,
+				Append:    s.Recursive,
 			})
 
 		case parser.CreateStmt:
@@ -980,6 +994,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: MOVE %q --> %q append=%v\n", i, instr.Text, instr.Path, instr.Append)
 		case OpMkdir:
 			fmt.Fprintf(&sb, "%04d: MKDIR %q\n", i, instr.Path)
+		case OpRmdir:
+			fmt.Fprintf(&sb, "%04d: RMDIR %q recursive=%v\n", i, instr.Path, instr.Append)
 		case OpStoreInt:
 			fmt.Fprintf(&sb, "%04d: STORE_INT slot[%d] = %d\n", i, instr.Slot, instr.IntVal)
 		case OpStoreFloat:

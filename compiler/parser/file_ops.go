@@ -7,6 +7,48 @@ import (
 	"github.com/Roost-os/Rook/compiler/lexer"
 )
 
+// MkdirStmt represents `mkdir: /path/to/dir` or `mkdir: target`.
+type MkdirStmt struct {
+	Target   string
+	MaybeVar bool
+	Line     int
+	Col      int
+}
+
+func (MkdirStmt) stmtNode() {}
+
+func (p *parser) parseTargetOperand(op string, tok lexer.Token) (string, bool, error) {
+	if p.peek().Type != lexer.TokenColon {
+		return "", false, fmt.Errorf("line %d:%d: expected ':' after '%s'", tok.Line, tok.Col, op)
+	}
+	p.next()
+	cur := p.peek()
+	if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+		p.next()
+		if err := p.expectEndOfStmt(); err != nil {
+			return "", false, err
+		}
+		return cur.Literal, false, nil
+	}
+	var sb strings.Builder
+	tokCount := 0
+	singleIdent := false
+	for {
+		t := p.peek()
+		if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRBrace || t.Type == lexer.TokenEOF {
+			break
+		}
+		p.next()
+		sb.WriteString(t.Literal)
+		tokCount++
+		singleIdent = tokCount == 1 && t.Type == lexer.TokenIdent
+	}
+	if sb.Len() == 0 {
+		return "", false, fmt.Errorf("line %d:%d: expected path or variable after '%s:'", tok.Line, tok.Col, op)
+	}
+	return sb.String(), singleIdent, nil
+}
+
 func (p *parser) parseWrite(tok lexer.Token, appendMode bool) (WriteStmt, error) {
 	lp := p.next()
 	if lp.Type != lexer.TokenLParen {

@@ -1,6 +1,7 @@
 package codegen
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1006,5 +1007,28 @@ show: "ok"
 	info2, err := os.Stat(f2)
 	if err != nil || info2.Mode().Perm() != 0600 {
 		t.Fatalf("f2 perm = (%v, %v), want 0600", info2.Mode().Perm(), err)
+	}
+}
+
+func TestChownNumeric(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "owned.txt")
+	uid := os.Getuid()
+	gid := os.Getgid()
+
+	src := `
+create: ` + f1 + `
+chown: ` + fmt.Sprintf("%d:%d", uid, gid) + ` --> ` + f1 + `
+show: "ok"
+`
+	bin := compileBin(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil || string(out) != "ok\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "ok\n")
+	}
+	dryOut, err := exec.Command(bin, "--dry").CombinedOutput()
+	wantDry := "[dry-run] create " + f1 + "\n[dry-run] chown " + fmt.Sprintf("%d:%d", uid, gid) + " --> " + f1 + "\nok\n"
+	if err != nil || string(dryOut) != wantDry {
+		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
 	}
 }

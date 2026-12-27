@@ -16,6 +16,7 @@ const (
 	OpRunDynamic
 	OpTakeRun
 	OpCapture
+	OpGetArg
 	OpCreateFile
 	OpCreateFileVar
 	OpWriteFile
@@ -305,6 +306,24 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			case parser.TypeString:
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintString, CmdBuf: sym.slot})
 			}
+
+		case parser.ArgStmt:
+			dstSym, ok := l.vars[s.Target]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.Target)
+			}
+			if dstSym.typ != parser.TypeString {
+				return fmt.Errorf("line %d:%d: arg target %q must be string", s.Line, s.Col, s.Target)
+			}
+			idxOp, err := l.resolveIntOp(s.Index, s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:     OpGetArg,
+				Left:   idxOp,
+				CmdBuf: dstSym.slot,
+			})
 
 		case parser.CaptureStmt:
 			dstSym, ok := l.vars[s.Target]
@@ -918,6 +937,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: TAKE_RUN\n", i)
 		case OpCapture:
 			fmt.Fprintf(&sb, "%04d: CAPTURE %q --> buf[%d]\n", i, instr.Text, instr.CmdBuf)
+		case OpGetArg:
+			fmt.Fprintf(&sb, "%04d: GET_ARG %s --> buf[%d]\n", i, formatOperand(instr.Left), instr.CmdBuf)
 		case OpCreateFile:
 			fmt.Fprintf(&sb, "%04d: CREATE_FILE %q\n", i, instr.Text)
 		case OpCreateFileVar:

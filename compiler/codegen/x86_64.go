@@ -285,7 +285,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	argvBaseOff := dryFlagOff + 8
 	bssSize := uint64(argvBaseOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needCreateFile, needWriteFile, needCopyFile bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -304,6 +304,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintString = true
 		case ir.OpTakeRun:
 			needTakeRun = true
+		case ir.OpGetArg:
+			needGetArg = true
 		case ir.OpCapture:
 			needRun = true
 			needCapture = true
@@ -416,6 +418,11 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.leaBss(0x1d, cmdBufOff+instr.CmdBuf*256) // lea rbx, [rip + cmdBuf]
 			a.emit(0x49, 0xc7, 0xc3, 0xff, 0, 0, 0)
 			a.call("fn_read_line_into")
+
+		case ir.OpGetArg:
+			a.loadRax(instr.Left)
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			a.call("fn_get_arg")
 
 		case ir.OpCapture:
 			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "capture ")
@@ -830,6 +837,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needCapture {
 		emitCaptureCmdHelper(a, envpOff, runArgvOff, wstatusOff)
+	}
+	if needGetArg {
+		emitGetArgHelper(a, argvBaseOff)
 	}
 
 	codeLen := len(a.code)

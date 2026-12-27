@@ -674,3 +674,29 @@ exit: status
 		t.Fatalf("unexpected e1: %#v", e1)
 	}
 }
+
+func TestParseArg(t *testing.T) {
+	src := `
+arg(1) --> first
+arg(i) --> item
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	a0 := prog.Statements[0].(ArgStmt)
+	if a0.Index.IsVar || a0.Index.Imm != 1 || a0.Target != "first" {
+		t.Fatalf("unexpected a0: %#v", a0)
+	}
+	a1 := prog.Statements[1].(ArgStmt)
+	if !a1.Index.IsVar || a1.Index.VarName != "i" || a1.Target != "item" {
+		t.Fatalf("unexpected a1: %#v", a1)
+	}
+}

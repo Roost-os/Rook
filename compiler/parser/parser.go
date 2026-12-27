@@ -632,6 +632,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 	case "get_env":
 		return p.parseGetEnv(tok)
 
+	case "set_env":
+		return p.parseSetEnv(tok)
+
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)

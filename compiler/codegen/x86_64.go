@@ -283,7 +283,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	wstatusOff := pathBufOff + 256
 	dryFlagOff := wstatusOff + 8
 	argvBaseOff := dryFlagOff + 8
-	bssSize := uint64(argvBaseOff + 8)
+	envTableOff := argvBaseOff + 8
+	envCountOff := envTableOff + 256*8
+	bssSize := uint64(envCountOff + 8)
 
 	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
@@ -384,11 +386,25 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	a.movBssFromRax(8)       // store into slot[1] (argc)
 
 	if needRun || needGetEnv {
-		// Save envp pointer from Linux _start stack: envp = rsp + argc*8 + 16
-		// mov rcx, [rsp] -> 48 8b 0c 24
-		a.emit(0x48, 0x8b, 0x0c, 0x24)
-		// lea rax, [rsp + rcx*8 + 16] -> 48 8d 44 cc 10
-		a.emit(0x48, 0x8d, 0x44, 0xcc, 0x10)
+		// Copy initial envp pointers from stack into mutable envTableOff in .bss
+		a.emit(0x48, 0x8b, 0x0c, 0x24)       // mov rcx, [rsp]
+		a.emit(0x48, 0x8d, 0x74, 0xcc, 0x10) // lea rsi, [rsp + rcx*8 + 16]
+		a.leaBss(0x3d, envTableOff)          // lea rdi, [rip + envTableOff]
+		a.emit(0x31, 0xc9)                   // xor ecx, ecx (count)
+		a.label("env_init_loop")
+		a.emit(0x48, 0x81, 0xf9, 0xff, 0, 0, 0) // cmp rcx, 255
+		a.jcc(0x8d, "env_init_done")
+		a.emit(0x48, 0x8b, 0x04, 0xce) // mov rax, [rsi + rcx*8]
+		a.emit(0x48, 0x89, 0x04, 0xcf) // mov [rdi + rcx*8], rax
+		a.emit(0x48, 0x85, 0xc0)       // test rax, rax
+		a.jcc(0x84, "env_init_done")
+		a.emit(0x48, 0xff, 0xc1) // inc rcx
+		a.jmp("env_init_loop")
+		a.label("env_init_done")
+		a.emit(0x48, 0xc7, 0x04, 0xcf, 0, 0, 0, 0) // mov qword [rdi + rcx*8], 0
+		a.emit(0x48, 0x89, 0xc8)                   // mov rax, rcx
+		a.movBssFromRax(envCountOff)
+		a.leaBss(0x05, envTableOff) // lea rax, [rip + envTableOff]
 		a.movBssFromRax(envpOff)
 	}
 

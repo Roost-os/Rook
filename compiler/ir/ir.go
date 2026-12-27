@@ -2,12 +2,8 @@ package ir
 
 import (
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 
-	"github.com/Roost-os/Rook/compiler/lexer"
 	"github.com/Roost-os/Rook/compiler/parser"
 )
 
@@ -195,123 +191,12 @@ func (l *lowerer) resolveFloatOp(op parser.IntOperand, line, col int) (Operand, 
 	return Operand{IsVar: true, IsFloat: true, Slot: sym.slot}, nil
 }
 
-func (l *lowerer) resolvePathOperand(name string, maybeVar bool, role string, line, col int) (string, bool, int, error) {
-	if maybeVar {
-		if sym, ok := l.vars[name]; ok {
-			if sym.typ != parser.TypeString {
-				return "", false, 0, fmt.Errorf("line %d:%d: %s %q must be string or set binding", line, col, role, name)
-			}
-			return "", true, sym.slot, nil
-		}
-		if files, ok := l.aliases[name]; ok && len(files) > 0 {
-			return files[0].abs, false, 0, nil
-		}
-	}
-	return name, false, 0, nil
-}
-
-func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
-	if cond.Kind == "is_root" {
-		wantNotRoot := cond.Negated != negate
-		l.mod.Instrs = append(l.mod.Instrs, Instr{
-			Op:      OpJumpIfRoot,
-			Negated: wantNotRoot,
-			Label:   label,
-		})
-		return nil
-	}
-	if cond.Kind == "exists" {
-		wantNotExists := cond.Negated != negate
-		if sym, ok := l.vars[cond.Target]; ok {
-			if sym.typ != parser.TypeString {
-				return fmt.Errorf("line %d:%d: exists target %q must be string or set binding", line, col, cond.Target)
-			}
-			l.mod.Instrs = append(l.mod.Instrs, Instr{
-				Op:        OpJumpIfExists,
-				PathIsVar: true,
-				CmdBuf:    sym.slot,
-				Negated:   wantNotExists,
-				Label:     label,
-			})
-			return nil
-		}
-		files, ok := l.aliases[cond.Target]
-		if !ok || len(files) == 0 {
-			return fmt.Errorf("line %d:%d: undefined exists target %q", line, col, cond.Target)
-		}
-		l.mod.Instrs = append(l.mod.Instrs, Instr{
-			Op:      OpJumpIfExists,
-			Path:    files[0].abs,
-			Negated: wantNotExists,
-			Label:   label,
-		})
-		return nil
-	}
-	op := cond.Op
-	if negate {
-		op = negateCond(op)
-	}
-	if l.isFloatOperand(cond.Left) || l.isFloatOperand(cond.Right) {
-		left, err := l.resolveFloatOp(cond.Left, line, col)
-		if err != nil {
-			return err
-		}
-		right, err := l.resolveFloatOp(cond.Right, line, col)
-		if err != nil {
-			return err
-		}
-		l.mod.Instrs = append(l.mod.Instrs, Instr{
-			Op:    OpJumpIfFloat,
-			Left:  left,
-			Cond:  op,
-			Right: right,
-			Label: label,
-		})
-		return nil
-	}
-	left, err := l.resolveIntOp(cond.Left, line, col)
-	if err != nil {
-		return err
-	}
-	right, err := l.resolveIntOp(cond.Right, line, col)
-	if err != nil {
-		return err
-	}
-	l.mod.Instrs = append(l.mod.Instrs, Instr{
-		Op:    OpJumpIf,
-		Left:  left,
-		Cond:  op,
-		Right: right,
-		Label: label,
-	})
-	return nil
-}
-
 func (l *lowerer) pushLoop(breakLbl, continueLbl string) {
 	l.loopStack = append(l.loopStack, loopLabels{breakLbl: breakLbl, continueLbl: continueLbl})
 }
 
 func (l *lowerer) popLoop() {
 	l.loopStack = l.loopStack[:len(l.loopStack)-1]
-}
-
-func negateCond(cond string) string {
-	switch cond {
-	case "<":
-		return ">="
-	case "<=":
-		return ">"
-	case ">":
-		return "<="
-	case ">=":
-		return "<"
-	case "==":
-		return "!="
-	case "!=":
-		return "=="
-	default:
-		return cond
-	}
 }
 
 func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
@@ -957,130 +842,6 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 		}
 	}
 	return nil
-}
-
-func (l *lowerer) resolvePath(raw string) string {
-	if filepath.IsAbs(raw) {
-		return raw
-	}
-	joined := filepath.Join(l.baseDir, raw)
-	if _, err := os.Stat(joined); err == nil {
-		return joined
-	}
-	return raw
-}
-
-func (l *lowerer) loadFile(path string, line, col int) (includedFile, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		abs = path
-	}
-	if l.visiting[abs] {
-		return includedFile{}, fmt.Errorf("line %d:%d: circular include detected for %q", line, col, path)
-	}
-	srcBytes, err := os.ReadFile(abs)
-	if err != nil {
-		return includedFile{}, fmt.Errorf("line %d:%d: failed to read %q: %v", line, col, path, err)
-	}
-	tokens, err := lexer.Lex(string(srcBytes))
-	if err != nil {
-		return includedFile{}, fmt.Errorf("%s: %v", abs, err)
-	}
-	prog, err := parser.Parse(tokens)
-	if err != nil {
-		return includedFile{}, fmt.Errorf("%s: %v", abs, err)
-	}
-	return includedFile{
-		name: filepath.Base(abs),
-		abs:  abs,
-		dir:  filepath.Dir(abs),
-		prog: prog,
-	}, nil
-}
-
-func (l *lowerer) loadIncludes(includes []parser.IncludeStmt) ([]includedFile, error) {
-	var out []includedFile
-	for _, inc := range includes {
-		for _, raw := range inc.Paths {
-			resolved := l.resolvePath(raw)
-			info, err := os.Stat(resolved)
-			if err != nil {
-				return nil, fmt.Errorf("line %d:%d: cannot access include path %q: %v", inc.Line, inc.Col, raw, err)
-			}
-			if !info.IsDir() {
-				f, err := l.loadFile(resolved, inc.Line, inc.Col)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, f)
-				continue
-			}
-
-			entries, err := os.ReadDir(resolved)
-			if err != nil {
-				return nil, fmt.Errorf("line %d:%d: cannot read directory %q: %v", inc.Line, inc.Col, raw, err)
-			}
-			var names []string
-			for _, e := range entries {
-				if !e.IsDir() && strings.HasSuffix(e.Name(), ".rk") {
-					names = append(names, e.Name())
-				}
-			}
-			sort.Strings(names)
-			for _, name := range names {
-				f, err := l.loadFile(filepath.Join(resolved, name), inc.Line, inc.Col)
-				if err != nil {
-					return nil, err
-				}
-				out = append(out, f)
-			}
-		}
-	}
-	return out, nil
-}
-
-func (l *lowerer) callFunc(name string, body []parser.Stmt, cmdBuf int, line, col int) error {
-	if l.visitingFuncs[name] {
-		return fmt.Errorf("line %d:%d: recursive call to function %q is not supported", line, col, name)
-	}
-	l.visitingFuncs[name] = true
-	defer delete(l.visitingFuncs, name)
-
-	child := &lowerer{
-		mod:           l.mod,
-		vars:          make(map[string]varSym),
-		lets:          l.lets,
-		aliases:       l.aliases,
-		funcs:         l.funcs,
-		funcAliases:   l.funcAliases,
-		activeCmdBuf:  cmdBuf,
-		baseDir:       l.baseDir,
-		labelSeq:      l.labelSeq,
-		visiting:      l.visiting,
-		visitingFuncs: l.visitingFuncs,
-	}
-	return child.lowerStmts(body)
-}
-
-func (l *lowerer) runIncluded(f includedFile) error {
-	l.visiting[f.abs] = true
-	defer delete(l.visiting, f.abs)
-
-	// Included files run with their own isolated variable scope.
-	child := &lowerer{
-		mod:           l.mod,
-		vars:          make(map[string]varSym),
-		lets:          make(map[string][]includedFile),
-		aliases:       make(map[string][]includedFile),
-		funcs:         make(map[string][]parser.Stmt),
-		funcAliases:   make(map[string]boundFunc),
-		activeCmdBuf:  l.activeCmdBuf,
-		baseDir:       f.dir,
-		labelSeq:      l.labelSeq,
-		visiting:      l.visiting,
-		visitingFuncs: make(map[string]bool),
-	}
-	return child.lowerStmts(f.prog.Statements)
 }
 
 // Lower converts a parsed AST into a flat IR module using "." as baseDir.

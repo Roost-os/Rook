@@ -1,4 +1,4 @@
-# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`)
+# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`, `mkdir:`, `rmdir:`)
 
 Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `read`, `write`, `close`, `unlinkat`, `symlinkat`, `renameat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
 
@@ -82,4 +82,23 @@ Moves `source` to `destination`. With `overwrite`, replaces `destination` and re
 ```rook
 move: /tmp/a.rk --> /tmp/b.rk overwrite
 move: src --> dst append
+```
+
+## `mkdir:`
+
+Creates a directory and any missing parent directories automatically (like `mkdir -p`). Supports literal paths, `string` variables, `set` bindings, and `--dry`:
+
+```rook
+mkdir: /tmp/rook/app/config
+string d = "/tmp/rook/logs"
+mkdir: d
+```
+
+## `rmdir:`
+
+Removes an empty directory, or use `rmdir: -r` to remove a directory and all its contents recursively. Supports literal paths, `string` variables, `set` bindings, and `--dry`:
+
+```rook
+rmdir: /tmp/rook/empty_dir
+rmdir: -r /tmp/rook/app
 ```

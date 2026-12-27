@@ -962,3 +962,22 @@ show: "ok"
 		}
 	}
 }
+
+func TestRmdirRecursive(t *testing.T) {
+	dir := t.TempDir()
+	tree := filepath.Join(dir, "tree")
+	nestedFile := filepath.Join(tree, "sub", "file.txt")
+
+	src := `
+create: ` + nestedFile + `
+rmdir: -r ` + tree + `
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	if _, err := os.Stat(tree); !os.IsNotExist(err) {
+		t.Fatalf("expected %s to be removed recursively", tree)
+	}
+}

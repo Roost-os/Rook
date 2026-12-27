@@ -768,3 +768,26 @@ rmdir: dirVar
 		t.Fatalf("unexpected r1: %#v", r1)
 	}
 }
+
+func TestParseRmdirRecursive(t *testing.T) {
+	src := `
+rmdir: -r /tmp/tree
+rmdir: -r dirVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	r0 := prog.Statements[0].(RmdirStmt)
+	if r0.Target != "/tmp/tree" || r0.MaybeVar || !r0.Recursive {
+		t.Fatalf("unexpected r0: %#v", r0)
+	}
+	r1 := prog.Statements[1].(RmdirStmt)
+	if r1.Target != "dirVar" || !r1.MaybeVar || !r1.Recursive {
+		t.Fatalf("unexpected r1: %#v", r1)
+	}
+}

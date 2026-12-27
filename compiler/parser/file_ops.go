@@ -17,6 +17,17 @@ type MkdirStmt struct {
 
 func (MkdirStmt) stmtNode() {}
 
+// RmdirStmt represents `rmdir: /path/to/dir` or `rmdir: target` (with optional `-r`).
+type RmdirStmt struct {
+	Target    string
+	MaybeVar  bool
+	Recursive bool
+	Line      int
+	Col       int
+}
+
+func (RmdirStmt) stmtNode() {}
+
 func (p *parser) parseTargetOperand(op string, tok lexer.Token) (string, bool, error) {
 	if p.peek().Type != lexer.TokenColon {
 		return "", false, fmt.Errorf("line %d:%d: expected ':' after '%s'", tok.Line, tok.Col, op)

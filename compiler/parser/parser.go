@@ -172,13 +172,15 @@ type CaptureStmt struct {
 
 func (CaptureStmt) stmtNode() {}
 
-// DeclStmt represents `int a = 10`, `float b = 10.10`, or `string s = "arch"`.
+// DeclStmt represents `int a = 10`, `float b = 10.10`, `string s = "arch"`, or `string s = arg(1)`.
 type DeclStmt struct {
 	Type     VarType
 	Name     string
 	IntVal   int64
 	FloatVal float64
 	StrVal   string
+	HasArg   bool
+	ArgIndex IntOperand
 	Line     int
 	Col      int
 }
@@ -1278,8 +1280,17 @@ func (p *parser) parseDecl(tok lexer.Token) (DeclStmt, error) {
 
 	if varType == TypeString {
 		valTok := p.next()
+		if valTok.Type == lexer.TokenIdent && valTok.Literal == "arg" && p.peek().Type == lexer.TokenLParen {
+			idxOp, err := p.parseArgCall(valTok)
+			if err != nil {
+				return DeclStmt{}, err
+			}
+			stmt.HasArg = true
+			stmt.ArgIndex = idxOp
+			return stmt, nil
+		}
 		if valTok.Type != lexer.TokenString && valTok.Type != lexer.TokenSingleString {
-			return DeclStmt{}, fmt.Errorf("line %d:%d: expected string literal for 'string %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
+			return DeclStmt{}, fmt.Errorf("line %d:%d: expected string literal or arg(...) for 'string %s', got %q", valTok.Line, valTok.Col, nameTok.Literal, valTok.Literal)
 		}
 		stmt.StrVal = valTok.Literal
 		return stmt, nil

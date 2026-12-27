@@ -915,3 +915,26 @@ when (argc == 1) --> show: "one"
 		t.Fatalf("got (%q, %v), want %q", string(out), err, "deploy\none\n")
 	}
 }
+
+func TestMkdir(t *testing.T) {
+	dir := t.TempDir()
+	nested1 := filepath.Join(dir, "a", "b", "c")
+	nested2 := filepath.Join(dir, "x", "y")
+
+	src := `
+mkdir: ` + nested1 + `
+string d = "` + nested2 + `"
+mkdir: d
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	for _, p := range []string{nested1, nested2} {
+		info, err := os.Stat(p)
+		if err != nil || !info.IsDir() {
+			t.Fatalf("expected %s to be directory, got (%v, %v)", p, info, err)
+		}
+	}
+}

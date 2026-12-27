@@ -716,3 +716,29 @@ func TestParseStringArgDecl(t *testing.T) {
 		t.Fatalf("unexpected decl: %#v", d)
 	}
 }
+
+func TestParseMkdir(t *testing.T) {
+	src := `
+mkdir: /tmp/a/b
+mkdir: dirVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	m0 := prog.Statements[0].(MkdirStmt)
+	if m0.Target != "/tmp/a/b" || m0.MaybeVar {
+		t.Fatalf("unexpected m0: %#v", m0)
+	}
+	m1 := prog.Statements[1].(MkdirStmt)
+	if m1.Target != "dirVar" || !m1.MaybeVar {
+		t.Fatalf("unexpected m1: %#v", m1)
+	}
+}

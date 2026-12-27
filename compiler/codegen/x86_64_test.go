@@ -902,3 +902,16 @@ show: missing
 		t.Fatalf("got (%q, %v), want %q", string(out), err, "hello\nworld\n\n")
 	}
 }
+
+func TestStringArgDecl(t *testing.T) {
+	bin := compileBin(t, `
+string prog = arg(0)
+string cmd = arg(1)
+show: cmd
+when (argc == 1) --> show: "one"
+`)
+	out, err := exec.Command(bin, "deploy").CombinedOutput()
+	if err != nil || string(out) != "deploy\none\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "deploy\none\n")
+	}
+}

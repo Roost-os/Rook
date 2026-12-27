@@ -700,3 +700,19 @@ arg(i) --> item
 		t.Fatalf("unexpected a1: %#v", a1)
 	}
 }
+
+func TestParseStringArgDecl(t *testing.T) {
+	src := `string first = arg(1)`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	d := prog.Statements[0].(DeclStmt)
+	if d.Type != TypeString || d.Name != "first" || !d.HasArg || d.ArgIndex.Imm != 1 {
+		t.Fatalf("unexpected decl: %#v", d)
+	}
+}

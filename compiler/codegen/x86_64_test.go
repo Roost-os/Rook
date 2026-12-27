@@ -1057,3 +1057,20 @@ show: "ok"
 		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
 	}
 }
+
+func TestGetEnv(t *testing.T) {
+	bin := compileBin(t, `
+string v
+string missing
+get_env: ROOK_TEST_ENV --> v
+get_env: ROOK_NOT_SET --> missing
+show: v
+show: missing
+`)
+	cmd := exec.Command(bin)
+	cmd.Env = append(os.Environ(), "ROOK_TEST_ENV=arch_rook")
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "arch_rook\n\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "arch_rook\n\n")
+	}
+}

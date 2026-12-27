@@ -17,6 +17,7 @@ const (
 	OpTakeRun
 	OpCapture
 	OpGetArg
+	OpGetEnv
 	OpCreateFile
 	OpCreateFileVar
 	OpWriteFile
@@ -338,6 +339,20 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
 				Op:     OpGetArg,
 				Left:   idxOp,
+				CmdBuf: dstSym.slot,
+			})
+
+		case parser.GetEnvStmt:
+			dstSym, ok := l.vars[s.Target]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.Target)
+			}
+			if dstSym.typ != parser.TypeString {
+				return fmt.Errorf("line %d:%d: get_env target %q must be string", s.Line, s.Col, s.Target)
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:     OpGetEnv,
+				Text:   s.Key,
 				CmdBuf: dstSym.slot,
 			})
 
@@ -1009,6 +1024,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: CAPTURE %q --> buf[%d]\n", i, instr.Text, instr.CmdBuf)
 		case OpGetArg:
 			fmt.Fprintf(&sb, "%04d: GET_ARG %s --> buf[%d]\n", i, formatOperand(instr.Left), instr.CmdBuf)
+		case OpGetEnv:
+			fmt.Fprintf(&sb, "%04d: GET_ENV %q --> buf[%d]\n", i, instr.Text, instr.CmdBuf)
 		case OpCreateFile:
 			fmt.Fprintf(&sb, "%04d: CREATE_FILE %q\n", i, instr.Text)
 		case OpCreateFileVar:

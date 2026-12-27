@@ -285,7 +285,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	argvBaseOff := dryFlagOff + 8
 	bssSize := uint64(argvBaseOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -306,6 +306,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeRun = true
 		case ir.OpGetArg:
 			needGetArg = true
+		case ir.OpGetEnv:
+			needGetEnv = true
 		case ir.OpCapture:
 			needRun = true
 			needCapture = true
@@ -381,7 +383,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	a.emit(0x4c, 0x89, 0xc0) // mov rax, r8
 	a.movBssFromRax(8)       // store into slot[1] (argc)
 
-	if needRun {
+	if needRun || needGetEnv {
 		// Save envp pointer from Linux _start stack: envp = rsp + argc*8 + 16
 		// mov rcx, [rsp] -> 48 8b 0c 24
 		a.emit(0x48, 0x8b, 0x0c, 0x24)
@@ -442,6 +444,12 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.loadRax(instr.Left)
 			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
 			a.call("fn_get_arg")
+
+		case ir.OpGetEnv:
+			keyOff := a.addRodata(append([]byte(instr.Text), 0))
+			a.leaRodata(0x05, keyOff)                  // lea rax, [rip + keyOff]
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			a.call("fn_get_env")
 
 		case ir.OpCapture:
 			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "capture ")
@@ -967,6 +975,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needGetArg {
 		emitGetArgHelper(a, argvBaseOff)
+	}
+	if needGetEnv {
+		emitGetEnvHelper(a, envpOff)
 	}
 
 	codeLen := len(a.code)

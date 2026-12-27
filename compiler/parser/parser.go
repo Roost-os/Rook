@@ -359,6 +359,15 @@ type CallStmt struct {
 
 func (CallStmt) stmtNode() {}
 
+// ExitStmt represents `exit: <code>` or `exit: <intVar>`.
+type ExitStmt struct {
+	Code IntOperand
+	Line int
+	Col  int
+}
+
+func (ExitStmt) stmtNode() {}
+
 type parser struct {
 	tokens []lexer.Token
 	pos    int
@@ -570,6 +579,20 @@ func (p *parser) parseStmt() (Stmt, error) {
 
 	case "write":
 		return p.parseWrite(tok, false)
+
+	case "exit":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'exit'", tok.Line, tok.Col)
+		}
+		p.next()
+		op, err := p.parseIntOperand()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return ExitStmt{Code: op, Line: tok.Line, Col: tok.Col}, nil
 
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {

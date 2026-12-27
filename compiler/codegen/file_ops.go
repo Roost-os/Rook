@@ -294,3 +294,58 @@ func emitMkdirHelper(a *asm, pathBufOff int) {
 	a.emit(0x0f, 0x05)
 	a.emit(0xc3)
 }
+
+func emitRmdirRecHelper(a *asm, envpOff int, runArgvOff int, wstatusOff int) {
+	rmOff := a.addRodata([]byte("/bin/rm\x00"))
+	rfOff := a.addRodata([]byte("-rf\x00"))
+	dashOff := a.addRodata([]byte("--\x00"))
+
+	// fn_rmdir_rec(rax = pathPtr)
+	a.label("fn_rmdir_rec")
+	a.leaBss(0x1d, runArgvOff)                 // lea rbx, [rip + runArgvOff]
+	a.leaRodata(0x0d, rmOff)                   // lea rcx, [rip + rmOff]
+	a.emit(0x48, 0x89, 0x0b)                   // mov [rbx], rcx
+	a.leaRodata(0x0d, rfOff)                   // lea rcx, [rip + rfOff]
+	a.emit(0x48, 0x89, 0x4b, 0x08)             // mov [rbx + 8], rcx
+	a.leaRodata(0x0d, dashOff)                 // lea rcx, [rip + dashOff]
+	a.emit(0x48, 0x89, 0x4b, 0x10)             // mov [rbx + 16], rcx
+	a.emit(0x48, 0x89, 0x43, 0x18)             // mov [rbx + 24], rax
+	a.emit(0x48, 0xc7, 0x43, 0x20, 0, 0, 0, 0) // mov qword [rbx + 32], 0
+
+	// sys_fork (57)
+	a.emit(0x48, 0xc7, 0xc0, 0x39, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0x85, 0xc0) // test rax, rax
+	a.jcc(0x84, "rm_child")
+	a.jcc(0x8c, "rm_done")
+
+	// Parent: sys_wait4(pid, &wstatus, 0, NULL)
+	a.emit(0x48, 0x89, 0xc7)                // mov rdi, rax
+	a.leaBss(0x35, wstatusOff)              // lea rsi, [rip + wstatusOff]
+	a.emit(0x31, 0xd2)                      // xor edx, edx
+	a.emit(0x45, 0x31, 0xd2)                // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x3d, 0, 0, 0) // mov rax, 61
+	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+
+	a.label("rm_child")
+	a.leaRodata(0x3d, rmOff)
+	a.leaBss(0x35, runArgvOff)
+	a.emit(0x48, 0x8b, 0x15)
+	dispOff := len(a.code)
+	a.emitU32(0)
+	a.ripPatches = append(a.ripPatches, ripPatch{
+		dispOffset: dispOff,
+		instrEnd:   len(a.code),
+		targetKind: 1,
+		offset:     envpOff,
+	})
+	a.emit(0x48, 0xc7, 0xc0, 0x3b, 0, 0, 0) // sys_execve
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0xc7, 0xc0, 0x3c, 0, 0, 0) // exit(127)
+	a.emit(0x48, 0xc7, 0xc7, 0x7f, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+
+	a.label("rm_done")
+	a.emit(0xc3)
+}

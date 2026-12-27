@@ -1,0 +1,247 @@
+package codegen
+
+import "github.com/Roost-os/Rook/compiler/ir"
+
+func emitDryPrefix(a *asm, dryFlagOff int, verb string) (string, string) {
+	normalLbl := a.newInternalLabel("norm")
+	doneLbl := a.newInternalLabel("opdone")
+	a.movRaxFromBss(dryFlagOff)
+	a.emit(0x48, 0x85, 0xc0) // test rax, rax
+	a.jcc(0x84, normalLbl)   // jz normalLbl
+
+	msg := []byte("[dry-run] " + verb)
+	msgOff := a.addRodata(msg)
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // mov rax, 1
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0) // mov rdi, 1
+	a.leaRodata(0x35, msgOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(msg)))
+	a.emit(0x0f, 0x05)
+	return normalLbl, doneLbl
+}
+
+func emitDryPrintTarget(a *asm, isVar bool, bufOff int, lit string, withNewline bool) {
+	if isVar {
+		a.leaBss(0x35, bufOff) // lea rsi, [rip + bufOff]
+	} else {
+		pOff := a.addRodata(append([]byte(lit), 0))
+		a.leaRodata(0x35, pOff) // lea rsi, [rip + pOff]
+	}
+	if withNewline {
+		a.call("fn_print_string")
+	} else {
+		a.call("fn_print_raw")
+	}
+}
+
+func emitDryArrowOp(a *asm, dryFlagOff int, verb string, cmdBufOff int, instr ir.Instr) (string, string) {
+	modeStr := " overwrite"
+	if instr.Append {
+		modeStr = " append"
+	}
+	normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, verb)
+	emitDryPrintTarget(a, instr.ContentIsVar, cmdBufOff+instr.ContentBuf*256, instr.Text, false)
+	arrowOff := a.addRodata([]byte(" --> "))
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, arrowOff)
+	a.emit(0x48, 0xc7, 0xc2, 0x05, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+	emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, false)
+	modeOff := a.addRodata([]byte(modeStr + "\n"))
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.leaRodata(0x35, modeOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(modeStr) + 1))
+	a.emit(0x0f, 0x05)
+	a.jmp(doneLbl)
+	return normalLbl, doneLbl
+}
+
+func emitLoadSrcDest(a *asm, cmdBufOff int, instr ir.Instr) {
+	if instr.ContentIsVar {
+		a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + srcBuf]
+	} else {
+		sOff := a.addRodata(append([]byte(instr.Text), 0))
+		a.leaRodata(0x3d, sOff)
+	}
+	if instr.PathIsVar {
+		a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + destBuf]
+	} else {
+		dOff := a.addRodata(append([]byte(instr.Path), 0))
+		a.leaRodata(0x35, dOff)
+	}
+}
+
+func emitUnlinkSrc(a *asm, cmdBufOff int, instr ir.Instr) {
+	if instr.ContentIsVar {
+		a.leaBss(0x35, cmdBufOff+instr.ContentBuf*256)
+	} else {
+		sOff := a.addRodata(append([]byte(instr.Text), 0))
+		a.leaRodata(0x35, sOff)
+	}
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x48, 0xc7, 0xc2, 0x00, 0x00, 0x00, 0x00) // mov rdx, 0
+	a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
+	a.emit(0x0f, 0x05)
+}
+
+// emitCreateFileHelper emits fn_create_file(rax = pathPtr):
+// creates any missing parent directories via sys_mkdirat, then creates/opens the file.
+func emitCreateFileHelper(a *asm, pathBufOff int) {
+	a.label("fn_create_file")
+	// Copy up to 255 bytes from [rax] into pathBuf
+	a.leaBss(0x1d, pathBufOff) // lea rbx, [rip + pathBuf]
+	a.emit(0x48, 0x31, 0xc9)   // xor rcx, rcx
+	a.label("cf_copy")
+	a.emit(0x48, 0x81, 0xf9, 0xff, 0, 0, 0) // cmp rcx, 255
+	a.jcc(0x8d, "cf_copy_end")              // jge cf_copy_end
+	a.emit(0x8a, 0x14, 0x08)                // mov dl, [rax + rcx]
+	a.emit(0x88, 0x14, 0x0b)                // mov [rbx + rcx], dl
+	a.emit(0x84, 0xd2)                      // test dl, dl
+	a.jcc(0x84, "cf_mkdir_prep")            // jz cf_mkdir_prep
+	a.emit(0x48, 0xff, 0xc1)                // inc rcx
+	a.jmp("cf_copy")
+	a.label("cf_copy_end")
+	a.emit(0xc6, 0x04, 0x0b, 0x00) // mov byte [rbx + rcx], 0
+
+	a.label("cf_mkdir_prep")
+	// Walk rcx from 1 (skip leading '/' if any)
+	a.emit(0x48, 0xc7, 0xc1, 0x01, 0, 0, 0) // mov rcx, 1
+	a.label("cf_mkdir_loop")
+	a.emit(0x8a, 0x14, 0x0b) // mov dl, [rbx + rcx]
+	a.emit(0x84, 0xd2)       // test dl, dl
+	a.jcc(0x84, "cf_open")   // jz cf_open
+	a.emit(0x80, 0xfa, 0x2f) // cmp dl, '/'
+	a.jcc(0x85, "cf_next")   // jne cf_next
+
+	// Temporarily null-terminate at '/' and call sys_mkdirat(AT_FDCWD, pathBuf, 0755)
+	a.emit(0xc6, 0x04, 0x0b, 0x00)                   // mov byte [rbx + rcx], 0
+	a.emit(0x51)                                     // push rcx
+	a.emit(0x53)                                     // push rbx
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x48, 0x89, 0xde)                         // mov rsi, rbx
+	a.emit(0x48, 0xc7, 0xc2, 0xed, 0x01, 0, 0)       // mov rdx, 0755
+	a.emit(0x48, 0xc7, 0xc0, 0x02, 0x01, 0, 0)       // mov rax, 258 (sys_mkdirat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x5b)                                     // pop rbx
+	a.emit(0x59)                                     // pop rcx
+	a.emit(0xc6, 0x04, 0x0b, 0x2f)                   // mov byte [rbx + rcx], '/'
+
+	a.label("cf_next")
+	a.emit(0x48, 0xff, 0xc1) // inc rcx
+	a.jmp("cf_mkdir_loop")
+
+	a.label("cf_open")
+	// sys_openat(AT_FDCWD, pathBuf, O_WRONLY|O_CREAT, 0644)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x48, 0x89, 0xde)                         // mov rsi, rbx
+	a.emit(0x48, 0xc7, 0xc2, 0x41, 0, 0, 0)          // mov rdx, 0x41 (O_WRONLY|O_CREAT)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x8c, "cf_ret")                            // jl cf_ret
+	a.emit(0x48, 0x89, 0xc7)                         // mov rdi, rax
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0)          // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.label("cf_ret")
+	a.emit(0xc3)
+}
+
+func emitWriteFileHelper(a *asm) {
+	// fn_write_file(rdi = pathPtr, rsi = contentPtr, rdx = contentLen, r8 = openFlags)
+	a.label("fn_write_file")
+	a.emit(0x56)                                     // push rsi
+	a.emit(0x52)                                     // push rdx
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi (path)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x4c, 0x89, 0xc2)                         // mov rdx, r8 (flags)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x5a)                                     // pop rdx
+	a.emit(0x5e)                                     // pop rsi
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x8c, "wf_ret")                            // jl wf_ret
+	a.emit(0x50)                                     // push rax (fd)
+	a.emit(0x48, 0x85, 0xd2)                         // test rdx, rdx
+	a.jcc(0x84, "wf_close")                          // jz wf_close
+	a.emit(0x48, 0x89, 0xc7)                         // mov rdi, rax
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)          // mov rax, 1 (sys_write)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.label("wf_close")
+	a.emit(0x5f)                            // pop rdi (fd)
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)                      // syscall
+	a.label("wf_ret")
+	a.emit(0xc3)
+}
+
+func emitCopyFileHelper(a *asm, bufOff int) {
+	// fn_copy_file(rdi = srcPtr, rsi = dstPtr, r8 = dstFlags)
+	a.label("fn_copy_file")
+	a.emit(0x49, 0x89, 0xf4)                         // mov r12, rsi (dstPtr)
+	a.emit(0x4d, 0x89, 0xc5)                         // mov r13, r8 (dstFlags)
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi (srcPtr)
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+	a.emit(0x31, 0xd2)                               // xor edx, edx (O_RDONLY)
+	a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "cp_fail")                           // js cp_fail
+	a.emit(0x49, 0x89, 0xc6)                         // mov r14, rax (srcFd)
+
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x4c, 0x89, 0xe6)                         // mov rsi, r12 (dstPtr)
+	a.emit(0x4c, 0x89, 0xea)                         // mov rdx, r13 (dstFlags)
+	a.emit(0x49, 0xc7, 0xc2, 0xa4, 0x01, 0, 0)       // mov r10, 0644
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0, 0)       // mov rax, 257 (sys_openat)
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "cp_close_src_fail")                 // js cp_close_src_fail
+	a.emit(0x49, 0x89, 0xc7)                         // mov r15, rax (dstFd)
+
+	a.label("cp_loop")
+	a.emit(0x4c, 0x89, 0xf7)                   // mov rdi, r14 (srcFd)
+	a.leaBss(0x35, bufOff)                     // lea rsi, [rip + bufOff]
+	a.emit(0x48, 0xc7, 0xc2, 0x00, 0x01, 0, 0) // mov rdx, 256
+	a.emit(0x31, 0xc0)                         // xor eax, eax (sys_read = 0)
+	a.emit(0x0f, 0x05)                         // syscall
+	a.emit(0x48, 0x85, 0xc0)                   // test rax, rax
+	a.jcc(0x8e, "cp_done")                     // jle cp_done
+	a.emit(0x48, 0x89, 0xc2)                   // mov rdx, rax
+	a.emit(0x4c, 0x89, 0xff)                   // mov rdi, r15 (dstFd)
+	a.leaBss(0x35, bufOff)                     // lea rsi, [rip + bufOff]
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)    // mov rax, 1 (sys_write)
+	a.emit(0x0f, 0x05)                         // syscall
+	a.jmp("cp_loop")
+
+	a.label("cp_done")
+	a.emit(0x4c, 0x89, 0xff)                // mov rdi, r15
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.emit(0x4c, 0x89, 0xf7)                // mov rdi, r14
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.emit(0xc3)
+
+	a.label("cp_close_src_fail")
+	a.emit(0x4c, 0x89, 0xf7)                // mov rdi, r14
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0, 0, 0) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+	a.label("cp_fail")
+	errBytes := []byte("copy failed\n")
+	errOff := a.addRodata(errBytes)
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // sys_write
+	a.emit(0x48, 0xc7, 0xc7, 0x02, 0, 0, 0) // stderr
+	a.leaRodata(0x35, errOff)
+	a.emit(0x48, 0xc7, 0xc2)
+	a.emitU32(uint32(len(errBytes)))
+	a.emit(0x0f, 0x05)
+	a.emit(0x48, 0xc7, 0xc0, 0x3c, 0, 0, 0) // sys_exit
+	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)
+	a.emit(0x0f, 0x05)
+}

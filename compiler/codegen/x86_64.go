@@ -282,7 +282,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	pathBufOff := cmdBufOff + numCmdBufs*256
 	wstatusOff := pathBufOff + 256
 	dryFlagOff := wstatusOff + 8
-	bssSize := uint64(dryFlagOff + 8)
+	argvBaseOff := dryFlagOff + 8
+	bssSize := uint64(argvBaseOff + 8)
 
 	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needCreateFile, needWriteFile, needCopyFile bool
 	for _, instr := range mod.Instrs {
@@ -325,31 +326,39 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		}
 	}
 
+	// Save initial stack pointer (points to argc, followed by argv[0..])
+	a.emit(0x48, 0x89, 0xe0) // mov rax, rsp
+	a.movBssFromRax(argvBaseOff)
+
 	if mod.DryRun {
 		a.emit(0x48, 0xc7, 0xc0, 0x01, 0x00, 0x00, 0x00) // mov rax, 1
 		a.movBssFromRax(dryFlagOff)
-	} else {
-		// Scan argv[1..argc-1] for "--dry"
-		a.emit(0x48, 0x8b, 0x0c, 0x24)          // mov rcx, [rsp] (argc)
-		a.emit(0x48, 0x83, 0xf9, 0x02)          // cmp rcx, 2
-		a.jcc(0x8c, "dry_scan_done")            // jl dry_scan_done
-		a.emit(0x48, 0xc7, 0xc3, 0x01, 0, 0, 0) // mov rbx, 1
-		a.label("dry_scan_loop")
-		a.emit(0x48, 0x39, 0xcb)                   // cmp rbx, rcx
-		a.jcc(0x8d, "dry_scan_done")               // jge dry_scan_done
-		a.emit(0x48, 0x8b, 0x74, 0xdc, 0x08)       // mov rsi, [rsp + rbx*8 + 8]
-		a.emit(0x81, 0x3e, 0x2d, 0x2d, 0x64, 0x72) // cmp dword [rsi], "--dr"
-		a.jcc(0x85, "dry_scan_next")               // jne dry_scan_next
-		a.emit(0x66, 0x81, 0x7e, 0x04, 0x79, 0x00) // cmp word [rsi + 4], "y\0"
-		a.jcc(0x85, "dry_scan_next")               // jne dry_scan_next
-		a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)    // mov rax, 1
-		a.movBssFromRax(dryFlagOff)
-		a.jmp("dry_scan_done")
-		a.label("dry_scan_next")
-		a.emit(0x48, 0xff, 0xc3) // inc rbx
-		a.jmp("dry_scan_loop")
-		a.label("dry_scan_done")
 	}
+	// Scan argv[1..argc-1]: count non-"--dry" args into slot[1] (argc) and set dryFlagOff if "--dry" seen
+	a.emit(0x45, 0x31, 0xc0)                // xor r8d, r8d (user argc = 0)
+	a.emit(0x48, 0x8b, 0x0c, 0x24)          // mov rcx, [rsp] (raw argc)
+	a.emit(0x48, 0x83, 0xf9, 0x02)          // cmp rcx, 2
+	a.jcc(0x8c, "arg_scan_done")            // jl arg_scan_done
+	a.emit(0x48, 0xc7, 0xc3, 0x01, 0, 0, 0) // mov rbx, 1
+	a.label("arg_scan_loop")
+	a.emit(0x48, 0x39, 0xcb)                   // cmp rbx, rcx
+	a.jcc(0x8d, "arg_scan_done")               // jge arg_scan_done
+	a.emit(0x48, 0x8b, 0x74, 0xdc, 0x08)       // mov rsi, [rsp + rbx*8 + 8]
+	a.emit(0x81, 0x3e, 0x2d, 0x2d, 0x64, 0x72) // cmp dword [rsi], "--dr"
+	a.jcc(0x85, "arg_scan_user")               // jne arg_scan_user
+	a.emit(0x66, 0x81, 0x7e, 0x04, 0x79, 0x00) // cmp word [rsi + 4], "y\0"
+	a.jcc(0x85, "arg_scan_user")               // jne arg_scan_user
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)    // mov rax, 1
+	a.movBssFromRax(dryFlagOff)
+	a.jmp("arg_scan_next")
+	a.label("arg_scan_user")
+	a.emit(0x49, 0xff, 0xc0) // inc r8
+	a.label("arg_scan_next")
+	a.emit(0x48, 0xff, 0xc3) // inc rbx
+	a.jmp("arg_scan_loop")
+	a.label("arg_scan_done")
+	a.emit(0x4c, 0x89, 0xc0) // mov rax, r8
+	a.movBssFromRax(8)       // store into slot[1] (argc)
 
 	if needRun {
 		// Save envp pointer from Linux _start stack: envp = rsp + argc*8 + 16

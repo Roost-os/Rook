@@ -868,3 +868,18 @@ show: "unreachable"
 		t.Fatalf("got code=%d out=%q, want code=23 out=\"\"", cmd2.ProcessState.ExitCode(), string(out2))
 	}
 }
+
+func TestArgc(t *testing.T) {
+	bin := compileBin(t, `
+show: argc
+when (argc == 2) --> show: "two"
+`)
+	out0, err := exec.Command(bin).CombinedOutput()
+	if err != nil || string(out0) != "0\n" {
+		t.Fatalf("no args: got (%q, %v), want %q", string(out0), err, "0\n")
+	}
+	out2, err := exec.Command(bin, "alpha", "--dry", "beta").CombinedOutput()
+	if err != nil || string(out2) != "2\ntwo\n" {
+		t.Fatalf("two user args: got (%q, %v), want %q", string(out2), err, "2\ntwo\n")
+	}
+}

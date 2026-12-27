@@ -287,7 +287,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envCountOff := envTableOff + 256*8
 	bssSize := uint64(envCountOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -310,6 +310,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needGetArg = true
 		case ir.OpGetEnv:
 			needGetEnv = true
+		case ir.OpSetEnv:
+			needSetEnv = true
+			needPrintString = true
 		case ir.OpCapture:
 			needRun = true
 			needCapture = true
@@ -385,7 +388,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	a.emit(0x4c, 0x89, 0xc0) // mov rax, r8
 	a.movBssFromRax(8)       // store into slot[1] (argc)
 
-	if needRun || needGetEnv {
+	if needRun || needGetEnv || needSetEnv {
 		// Copy initial envp pointers from stack into mutable envTableOff in .bss
 		a.emit(0x48, 0x8b, 0x0c, 0x24)       // mov rcx, [rsp]
 		a.emit(0x48, 0x8d, 0x74, 0xcc, 0x10) // lea rsi, [rsp + rcx*8 + 16]
@@ -466,6 +469,23 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.leaRodata(0x05, keyOff)                  // lea rax, [rip + keyOff]
 			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
 			a.call("fn_get_env")
+
+		case ir.OpSetEnv:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "set_env "+instr.Text+"=")
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			keyOff := a.addRodata(append([]byte(instr.Text), 0))
+			a.leaRodata(0x05, keyOff) // lea rax, [rip + keyOff]
+			if instr.PathIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + valBuf]
+			} else {
+				valOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x3d, valOff) // lea rdi, [rip + valOff]
+			}
+			a.leaBss(0x15, cmdBufOff+instr.ContentBuf*256) // lea rdx, [rip + entryBuf]
+			a.call("fn_set_env")
+			a.label(doneLbl)
 
 		case ir.OpCapture:
 			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "capture ")
@@ -994,6 +1014,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needGetEnv {
 		emitGetEnvHelper(a, envpOff)
+	}
+	if needSetEnv {
+		emitSetEnvHelper(a, envpOff)
 	}
 
 	codeLen := len(a.code)

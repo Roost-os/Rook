@@ -211,6 +211,18 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			if s.Type == parser.TypeString {
 				bufIdx := l.allocCmdBuf()
 				l.vars[s.Name] = varSym{typ: s.Type, slot: bufIdx}
+				if s.HasArg {
+					idxOp, err := l.resolveIntOp(s.ArgIndex, s.Line, s.Col)
+					if err != nil {
+						return err
+					}
+					l.mod.Instrs = append(l.mod.Instrs, Instr{
+						Op:     OpGetArg,
+						Left:   idxOp,
+						CmdBuf: bufIdx,
+					})
+					continue
+				}
 				l.mod.Instrs = append(l.mod.Instrs, Instr{
 					Op:     OpStoreString,
 					CmdBuf: bufIdx,

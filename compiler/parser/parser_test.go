@@ -860,3 +860,26 @@ chown: root --> fileVar
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseGetEnv(t *testing.T) {
+	src := `
+get_env: HOME --> homeDir
+get_env: "ROOK_MODE" --> mode
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	g0 := prog.Statements[0].(GetEnvStmt)
+	if g0.Key != "HOME" || g0.Target != "homeDir" {
+		t.Fatalf("unexpected g0: %#v", g0)
+	}
+	g1 := prog.Statements[1].(GetEnvStmt)
+	if g1.Key != "ROOK_MODE" || g1.Target != "mode" {
+		t.Fatalf("unexpected g1: %#v", g1)
+	}
+}

@@ -607,11 +607,21 @@ func (p *parser) parseStmt() (Stmt, error) {
 		return MkdirStmt{Target: target, MaybeVar: maybeVar, Line: tok.Line, Col: tok.Col}, nil
 
 	case "rmdir":
-		target, maybeVar, err := p.parseTargetOperand("rmdir", tok)
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'rmdir'", tok.Line, tok.Col)
+		}
+		p.next()
+		recursive := false
+		if p.peek().Type == lexer.TokenMinus && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenIdent && p.tokens[p.pos+1].Literal == "r" {
+			p.next() // consume '-'
+			p.next() // consume 'r'
+			recursive = true
+		}
+		target, maybeVar, err := p.parseTargetValue("rmdir", tok)
 		if err != nil {
 			return nil, err
 		}
-		return RmdirStmt{Target: target, MaybeVar: maybeVar, Line: tok.Line, Col: tok.Col}, nil
+		return RmdirStmt{Target: target, MaybeVar: maybeVar, Recursive: recursive, Line: tok.Line, Col: tok.Col}, nil
 
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {

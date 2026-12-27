@@ -33,6 +33,10 @@ func (p *parser) parseTargetOperand(op string, tok lexer.Token) (string, bool, e
 		return "", false, fmt.Errorf("line %d:%d: expected ':' after '%s'", tok.Line, tok.Col, op)
 	}
 	p.next()
+	return p.parseTargetValue(op, tok)
+}
+
+func (p *parser) parseTargetValue(op string, tok lexer.Token) (string, bool, error) {
 	cur := p.peek()
 	if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
 		p.next()

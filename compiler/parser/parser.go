@@ -594,6 +594,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return ExitStmt{Code: op, Line: tok.Line, Col: tok.Col}, nil
 
+	case "arg":
+		return p.parseArgStmt(tok)
+
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)

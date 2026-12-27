@@ -938,3 +938,27 @@ show: "ok"
 		}
 	}
 }
+
+func TestRmdir(t *testing.T) {
+	dir := t.TempDir()
+	d1 := filepath.Join(dir, "empty1")
+	d2 := filepath.Join(dir, "empty2")
+
+	src := `
+mkdir: ` + d1 + `
+string d = "` + d2 + `"
+mkdir: d
+rmdir: ` + d1 + `
+rmdir: d
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	for _, p := range []string{d1, d2} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Fatalf("expected %s to be removed", p)
+		}
+	}
+}

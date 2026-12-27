@@ -319,7 +319,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpWriteFile:
 			needWriteFile = true
 			needPrintString = true
-		case ir.OpDeleteFile:
+		case ir.OpDeleteFile, ir.OpRmdir:
 			needPrintString = true
 		case ir.OpLink:
 			needPrintString = true
@@ -474,6 +474,23 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.leaRodata(0x05, pOff)
 			}
 			a.call("fn_mkdir")
+			a.label(doneLbl)
+
+		case ir.OpRmdir:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "rmdir ")
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, pOff)
+			}
+			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+			a.emit(0x48, 0xc7, 0xc2, 0x00, 0x02, 0x00, 0x00) // mov rdx, 0x200 (AT_REMOVEDIR)
+			a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
+			a.emit(0x0f, 0x05)                               // syscall
 			a.label(doneLbl)
 
 		case ir.OpWriteFile:

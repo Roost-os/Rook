@@ -606,6 +606,13 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return MkdirStmt{Target: target, MaybeVar: maybeVar, Line: tok.Line, Col: tok.Col}, nil
 
+	case "rmdir":
+		target, maybeVar, err := p.parseTargetOperand("rmdir", tok)
+		if err != nil {
+			return nil, err
+		}
+		return RmdirStmt{Target: target, MaybeVar: maybeVar, Line: tok.Line, Col: tok.Col}, nil
+
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)

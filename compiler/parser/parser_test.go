@@ -742,3 +742,29 @@ mkdir: dirVar
 		t.Fatalf("unexpected m1: %#v", m1)
 	}
 }
+
+func TestParseRmdir(t *testing.T) {
+	src := `
+rmdir: /tmp/empty_dir
+rmdir: dirVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	r0 := prog.Statements[0].(RmdirStmt)
+	if r0.Target != "/tmp/empty_dir" || r0.MaybeVar || r0.Recursive {
+		t.Fatalf("unexpected r0: %#v", r0)
+	}
+	r1 := prog.Statements[1].(RmdirStmt)
+	if r1.Target != "dirVar" || !r1.MaybeVar || r1.Recursive {
+		t.Fatalf("unexpected r1: %#v", r1)
+	}
+}

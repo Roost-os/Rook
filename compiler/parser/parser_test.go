@@ -883,3 +883,26 @@ get_env: "ROOK_MODE" --> mode
 		t.Fatalf("unexpected g1: %#v", g1)
 	}
 }
+
+func TestParseSetEnv(t *testing.T) {
+	src := `
+set_env: ROOK_MODE = "fast"
+set_env: ROOK_USER = userVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	s0 := prog.Statements[0].(SetEnvStmt)
+	if s0.Key != "ROOK_MODE" || s0.Value != "fast" || s0.IsVar {
+		t.Fatalf("unexpected s0: %#v", s0)
+	}
+	s1 := prog.Statements[1].(SetEnvStmt)
+	if s1.Key != "ROOK_USER" || s1.Value != "userVar" || !s1.IsVar {
+		t.Fatalf("unexpected s1: %#v", s1)
+	}
+}

@@ -1074,3 +1074,26 @@ show: missing
 		t.Fatalf("got (%q, %v), want %q", string(out), err, "arch_rook\n\n")
 	}
 }
+
+func TestSetEnv(t *testing.T) {
+	bin := compileBin(t, `
+set_env: ROOK_MSG = "from_rook"
+string out
+capture: 'echo "$ROOK_MSG"' --> out
+show: out
+string val = "updated_val"
+set_env: ROOK_MSG = val
+string cur
+get_env: ROOK_MSG --> cur
+show: cur
+`)
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil || string(out) != "from_rook\nupdated_val\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "from_rook\nupdated_val\n")
+	}
+	dryOut, err := exec.Command(bin, "--dry").CombinedOutput()
+	wantDry := "[dry-run] set_env ROOK_MSG=from_rook\n[dry-run] capture echo \"$ROOK_MSG\"\n\n[dry-run] set_env ROOK_MSG=updated_val\n\n"
+	if err != nil || string(dryOut) != wantDry {
+		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
+	}
+}

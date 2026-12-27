@@ -40,6 +40,7 @@ const (
 	OpJumpIfExists
 	OpJumpIfRoot
 	OpExit
+	OpExitVar
 )
 
 // Operand represents an int/float slot or immediate literal.
@@ -697,6 +698,17 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			}
 			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpLabel, Label: endLbl})
 
+		case parser.ExitStmt:
+			op, err := l.resolveIntOp(s.Code, s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			if op.IsVar {
+				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpExitVar, Slot: op.Slot})
+			} else {
+				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpExit, Code: int(op.Imm)})
+			}
+
 		case parser.BreakStmt:
 			if len(l.loopStack) == 0 {
 				return fmt.Errorf("line %d:%d: 'break' used outside of a loop", s.Line, s.Col)
@@ -961,6 +973,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_ROOT neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
+		case OpExitVar:
+			fmt.Fprintf(&sb, "%04d: EXIT slot[%d]\n", i, instr.Slot)
 		}
 	}
 	return sb.String()

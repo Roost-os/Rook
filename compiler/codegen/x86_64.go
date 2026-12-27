@@ -775,6 +775,12 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			// syscall
 			a.emit(0x0f, 0x05)
 
+		case ir.OpExitVar:
+			a.movRaxFromBss(instr.Slot * 8)
+			a.emit(0x48, 0x89, 0xc7)                         // mov rdi, rax
+			a.emit(0x48, 0xc7, 0xc0, 0x3c, 0x00, 0x00, 0x00) // mov rax, 60 (sys_exit)
+			a.emit(0x0f, 0x05)                               // syscall
+
 		default:
 			return nil, 0, fmt.Errorf("unsupported IR opcode %d", instr.Op)
 		}

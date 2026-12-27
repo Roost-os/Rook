@@ -648,3 +648,29 @@ when (a > 5) --> show: "big"
 		t.Fatalf("expected ShowStmt body, got %T", w1.Body)
 	}
 }
+
+func TestParseExit(t *testing.T) {
+	src := `
+exit: 1
+exit: status
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	e0 := prog.Statements[0].(ExitStmt)
+	if e0.Code.IsVar || e0.Code.Imm != 1 {
+		t.Fatalf("unexpected e0: %#v", e0)
+	}
+	e1 := prog.Statements[1].(ExitStmt)
+	if !e1.Code.IsVar || e1.Code.VarName != "status" {
+		t.Fatalf("unexpected e1: %#v", e1)
+	}
+}

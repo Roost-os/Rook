@@ -274,7 +274,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	inBufOff := outBufOff + 64
 	envpOff := inBufOff + 128
 	runArgvOff := envpOff + 8
-	cmdBufOff := runArgvOff + 32
+	cmdBufOff := runArgvOff + 40
 	numCmdBufs := mod.NumCmdBufs
 	if numCmdBufs < 1 {
 		numCmdBufs = 1
@@ -285,7 +285,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	argvBaseOff := dryFlagOff + 8
 	bssSize := uint64(argvBaseOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -319,8 +319,14 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpWriteFile:
 			needWriteFile = true
 			needPrintString = true
-		case ir.OpDeleteFile, ir.OpRmdir:
+		case ir.OpDeleteFile:
 			needPrintString = true
+		case ir.OpRmdir:
+			needPrintString = true
+			if instr.Append {
+				needRmdirRec = true
+				needRun = true
+			}
 		case ir.OpLink:
 			needPrintString = true
 			needPrintRaw = true
@@ -477,20 +483,34 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.label(doneLbl)
 
 		case ir.OpRmdir:
-			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "rmdir ")
+			verb := "rmdir "
+			if instr.Append {
+				verb = "rmdir -r "
+			}
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, verb)
 			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
 			a.jmp(doneLbl)
 			a.label(normalLbl)
-			if instr.PathIsVar {
-				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+			if instr.Append {
+				if instr.PathIsVar {
+					a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256)
+				} else {
+					pOff := a.addRodata(append([]byte(instr.Path), 0))
+					a.leaRodata(0x05, pOff)
+				}
+				a.call("fn_rmdir_rec")
 			} else {
-				pOff := a.addRodata(append([]byte(instr.Path), 0))
-				a.leaRodata(0x35, pOff)
+				if instr.PathIsVar {
+					a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + pathBuf]
+				} else {
+					pOff := a.addRodata(append([]byte(instr.Path), 0))
+					a.leaRodata(0x35, pOff)
+				}
+				a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
+				a.emit(0x48, 0xc7, 0xc2, 0x00, 0x02, 0x00, 0x00) // mov rdx, 0x200 (AT_REMOVEDIR)
+				a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
+				a.emit(0x0f, 0x05)                               // syscall
 			}
-			a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100 (AT_FDCWD)
-			a.emit(0x48, 0xc7, 0xc2, 0x00, 0x02, 0x00, 0x00) // mov rdx, 0x200 (AT_REMOVEDIR)
-			a.emit(0x48, 0xc7, 0xc0, 0x07, 0x01, 0x00, 0x00) // mov rax, 263 (sys_unlinkat)
-			a.emit(0x0f, 0x05)                               // syscall
 			a.label(doneLbl)
 
 		case ir.OpWriteFile:
@@ -856,6 +876,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needMkdir {
 		emitMkdirHelper(a, pathBufOff)
+	}
+	if needRmdirRec {
+		emitRmdirRecHelper(a, envpOff, runArgvOff, wstatusOff)
 	}
 	if needWriteFile {
 		emitWriteFileHelper(a)

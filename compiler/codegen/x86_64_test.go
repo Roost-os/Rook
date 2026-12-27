@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"os/user"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1028,6 +1029,30 @@ show: "ok"
 	}
 	dryOut, err := exec.Command(bin, "--dry").CombinedOutput()
 	wantDry := "[dry-run] create " + f1 + "\n[dry-run] chown " + fmt.Sprintf("%d:%d", uid, gid) + " --> " + f1 + "\nok\n"
+	if err != nil || string(dryOut) != wantDry {
+		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
+	}
+}
+
+func TestChownNames(t *testing.T) {
+	u, err := user.Current()
+	if err != nil {
+		t.Skipf("user.Current failed: %v", err)
+	}
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "named.txt")
+	src := `
+create: ` + f1 + `
+chown: ` + u.Username + ` --> ` + f1 + `
+show: "ok"
+`
+	bin := compileBin(t, src)
+	out, err := exec.Command(bin).CombinedOutput()
+	if err != nil || string(out) != "ok\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "ok\n")
+	}
+	dryOut, err := exec.Command(bin, "--dry").CombinedOutput()
+	wantDry := "[dry-run] create " + f1 + "\n[dry-run] chown " + u.Username + " --> " + f1 + "\nok\n"
 	if err != nil || string(dryOut) != wantDry {
 		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
 	}

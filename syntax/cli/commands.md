@@ -53,3 +53,14 @@ show: user
 
 - Also updates `status` with the command's exit code.
 - Supports `--dry` (prints `[dry-run] capture <cmd>` and skips execution).
+
+## Exiting Early (`exit:`)
+
+Use `exit: <code>` (a literal integer or `int` variable such as `status`) to stop the program immediately with that exit code:
+
+```rook
+when (!is_root()) --> exit: 1
+
+run: 'false'
+when (status != 0) --> exit: status
+```

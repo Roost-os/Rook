@@ -883,3 +883,22 @@ when (argc == 2) --> show: "two"
 		t.Fatalf("two user args: got (%q, %v), want %q", string(out2), err, "2\ntwo\n")
 	}
 }
+
+func TestGetArgArrow(t *testing.T) {
+	bin := compileBin(t, `
+string a1
+string a2
+string missing
+arg(1) --> a1
+int idx = 2
+arg(idx) --> a2
+arg(9) --> missing
+show: a1
+show: a2
+show: missing
+`)
+	out, err := exec.Command(bin, "hello", "--dry", "world").CombinedOutput()
+	if err != nil || string(out) != "hello\nworld\n\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "hello\nworld\n\n")
+	}
+}

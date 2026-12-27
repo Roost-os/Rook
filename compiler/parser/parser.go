@@ -623,6 +623,9 @@ func (p *parser) parseStmt() (Stmt, error) {
 		}
 		return RmdirStmt{Target: target, MaybeVar: maybeVar, Recursive: recursive, Line: tok.Line, Col: tok.Col}, nil
 
+	case "chmod":
+		return p.parseChmod(tok)
+
 	case "edit":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'edit'", tok.Line, tok.Col)

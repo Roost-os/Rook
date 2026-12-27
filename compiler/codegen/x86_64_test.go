@@ -981,3 +981,30 @@ show: "ok"
 		t.Fatalf("expected %s to be removed recursively", tree)
 	}
 }
+
+func TestChmod(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "script.sh")
+	f2 := filepath.Join(dir, "data.txt")
+
+	src := `
+create: ` + f1 + `
+create: ` + f2 + `
+chmod: 0755 --> ` + f1 + `
+string p = "` + f2 + `"
+chmod: 600 --> p
+show: "ok"
+`
+	got := compileAndRun(t, src, "")
+	if got != "ok\n" {
+		t.Fatalf("got %q, want %q", got, "ok\n")
+	}
+	info1, err := os.Stat(f1)
+	if err != nil || info1.Mode().Perm() != 0755 {
+		t.Fatalf("f1 perm = (%v, %v), want 0755", info1.Mode().Perm(), err)
+	}
+	info2, err := os.Stat(f2)
+	if err != nil || info2.Mode().Perm() != 0600 {
+		t.Fatalf("f2 perm = (%v, %v), want 0600", info2.Mode().Perm(), err)
+	}
+}

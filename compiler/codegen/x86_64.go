@@ -285,7 +285,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	argvBaseOff := dryFlagOff + 8
 	bssSize := uint64(argvBaseOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needCreateFile, needWriteFile, needCopyFile, needMkdir bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -312,6 +312,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintString = true
 		case ir.OpCreateFile, ir.OpCreateFileVar:
 			needCreateFile = true
+			needPrintString = true
+		case ir.OpMkdir:
+			needMkdir = true
 			needPrintString = true
 		case ir.OpWriteFile:
 			needWriteFile = true
@@ -457,6 +460,20 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			a.label(normalLbl)
 			a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + buf]
 			a.call("fn_create_file")
+			a.label(doneLbl)
+
+		case ir.OpMkdir:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "mkdir ")
+			emitDryPrintTarget(a, instr.PathIsVar, cmdBufOff+instr.CmdBuf*256, instr.Path, true)
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			if instr.PathIsVar {
+				a.leaBss(0x05, cmdBufOff+instr.CmdBuf*256) // lea rax, [rip + buf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x05, pOff)
+			}
+			a.call("fn_mkdir")
 			a.label(doneLbl)
 
 		case ir.OpWriteFile:
@@ -819,6 +836,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needCreateFile {
 		emitCreateFileHelper(a, pathBufOff)
+	}
+	if needMkdir {
+		emitMkdirHelper(a, pathBufOff)
 	}
 	if needWriteFile {
 		emitWriteFileHelper(a)

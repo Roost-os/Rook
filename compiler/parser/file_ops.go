@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/Roost-os/Rook/compiler/lexer"
@@ -27,6 +28,18 @@ type RmdirStmt struct {
 }
 
 func (RmdirStmt) stmtNode() {}
+
+// ChmodStmt represents `chmod: 0755 --> <target>`.
+type ChmodStmt struct {
+	Mode     uint32
+	ModeText string
+	Target   string
+	MaybeVar bool
+	Line     int
+	Col      int
+}
+
+func (ChmodStmt) stmtNode() {}
 
 func (p *parser) parseTargetOperand(op string, tok lexer.Token) (string, bool, error) {
 	if p.peek().Type != lexer.TokenColon {
@@ -62,6 +75,43 @@ func (p *parser) parseTargetValue(op string, tok lexer.Token) (string, bool, err
 		return "", false, fmt.Errorf("line %d:%d: expected path or variable after '%s:'", tok.Line, tok.Col, op)
 	}
 	return sb.String(), singleIdent, nil
+}
+
+func (p *parser) parseChmod(tok lexer.Token) (ChmodStmt, error) {
+	if p.peek().Type != lexer.TokenColon {
+		return ChmodStmt{}, fmt.Errorf("line %d:%d: expected ':' after 'chmod'", tok.Line, tok.Col)
+	}
+	p.next()
+	modeTok := p.next()
+	if modeTok.Type != lexer.TokenInt {
+		return ChmodStmt{}, fmt.Errorf("line %d:%d: expected octal mode after 'chmod:', got %q", modeTok.Line, modeTok.Col, modeTok.Literal)
+	}
+	modeVal, err := strconv.ParseUint(modeTok.Literal, 8, 32)
+	if err != nil {
+		return ChmodStmt{}, fmt.Errorf("line %d:%d: invalid octal mode %q: %v", modeTok.Line, modeTok.Col, modeTok.Literal, err)
+	}
+	if p.peek().Type != lexer.TokenMinusMinus {
+		t := p.peek()
+		return ChmodStmt{}, fmt.Errorf("line %d:%d: expected '-->' after mode, got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	if p.peek().Type != lexer.TokenGt {
+		t := p.peek()
+		return ChmodStmt{}, fmt.Errorf("line %d:%d: expected '>' in '-->', got %q", t.Line, t.Col, t.Literal)
+	}
+	p.next()
+	target, maybeVar, err := p.parseTargetValue("chmod", tok)
+	if err != nil {
+		return ChmodStmt{}, err
+	}
+	return ChmodStmt{
+		Mode:     uint32(modeVal),
+		ModeText: modeTok.Literal,
+		Target:   target,
+		MaybeVar: maybeVar,
+		Line:     tok.Line,
+		Col:      tok.Col,
+	}, nil
 }
 
 func (p *parser) parseWrite(tok lexer.Token, appendMode bool) (WriteStmt, error) {

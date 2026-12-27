@@ -791,3 +791,26 @@ rmdir: -r dirVar
 		t.Fatalf("unexpected r1: %#v", r1)
 	}
 }
+
+func TestParseChmod(t *testing.T) {
+	src := `
+chmod: 0755 --> /tmp/script.sh
+chmod: 644 --> fileVar
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	c0 := prog.Statements[0].(ChmodStmt)
+	if c0.Mode != 0755 || c0.Target != "/tmp/script.sh" || c0.MaybeVar {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(ChmodStmt)
+	if c1.Mode != 0644 || c1.Target != "fileVar" || !c1.MaybeVar {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

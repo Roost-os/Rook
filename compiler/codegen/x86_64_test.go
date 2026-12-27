@@ -1097,3 +1097,18 @@ show: cur
 		t.Fatalf("dry got (%q, %v), want %q", string(dryOut), err, wantDry)
 	}
 }
+
+func TestSetEnvWithWhenAndRun(t *testing.T) {
+	bin := compileBin(t, `
+when (argc == 1) --> set_env: ROOK_ENV = "prod"
+string envVal
+get_env: ROOK_ENV --> envVal
+show: envVal
+run: 'test "$ROOK_ENV" = "prod"'
+when (status == 0) --> show: "env_verified"
+`)
+	out, err := exec.Command(bin, "apply").CombinedOutput()
+	if err != nil || string(out) != "prod\nenv_verified\n" {
+		t.Fatalf("got (%q, %v), want %q", string(out), err, "prod\nenv_verified\n")
+	}
+}

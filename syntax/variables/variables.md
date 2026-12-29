@@ -44,6 +44,28 @@ f = f * 2.0
 show: f
 ```
 
+## String Interpolation
+
+Inside double-quoted strings (`"..."`), `{var}` embeds the value of any declared `int`, `float`, or `string` variable.
+
+```rook
+string name = "roost"
+int count = 3
+float ver = 1.5
+
+show: "os={name}, count={count}, ver={ver}"
+```
+
+Interpolation works in:
+- `show: "hello {name}"`
+- `write(target) { "hello {name}" }` and `edit(target) { "hello {name}" }`
+- `set_env: KEY = "prefix-{name}"`
+
+Notes:
+- Use `\{` or `\}` to print literal braces inside `"..."`.
+- Single-quoted strings (`'...'`) do not interpolate `{var}` and keep text literal.
+- Referencing an undeclared variable inside `{var}` produces a compile error.
+
 ## Scope Rules
 
 - Redeclaring the same variable name in the same file produces a compile error.

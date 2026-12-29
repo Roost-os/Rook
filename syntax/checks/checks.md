@@ -87,3 +87,21 @@ string cfg = "/tmp/app.conf"
 string want = "enabled=true"
 when (!contains(cfg, want)) --> show: "not enabled"
 ```
+
+## `has_cmd(cmd)` and `!has_cmd(cmd)`
+
+Checks whether a command is executable on `PATH` (or at an explicit path containing `/`).
+
+- `cmd` can be a string literal (`"git"`, `'curl'`) or a `string` variable.
+- Supported in `if`, `else if`, `while`, `do ... while`, and `when (...)`.
+
+Example:
+
+```rook
+if (has_cmd("git")) {
+    show: "git available"
+}
+
+string tool = "docker"
+when (!has_cmd(tool)) --> show: "missing docker"
+```

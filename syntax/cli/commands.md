@@ -64,3 +64,14 @@ when (!is_root()) --> exit: 1
 run: 'false'
 when (status != 0) --> exit: status
 ```
+
+## Sleeping (`sleep:`)
+
+Use `sleep: <seconds>` (a literal integer or `int` variable) to pause execution for that many seconds using `nanosleep`. Non-positive values return immediately, and `--dry` prints `[dry-run] sleep <seconds>` without pausing:
+
+```rook
+sleep: 2
+
+int delay = 5
+sleep: delay
+```

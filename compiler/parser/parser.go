@@ -718,6 +718,30 @@ func (p *parser) parseStmt() (Stmt, error) {
 			Col:    tok.Col,
 		}, nil
 
+	case "read":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'read'", tok.Line, tok.Col)
+		}
+		p.next()
+		src, srcMaybeVar, err := p.parseArrowSource("read", tok.Line, tok.Col)
+		if err != nil {
+			return nil, err
+		}
+		targetTok := p.next()
+		if targetTok.Type != lexer.TokenIdent {
+			return nil, fmt.Errorf("line %d:%d: expected target variable name after '-->', got %q", targetTok.Line, targetTok.Col, targetTok.Literal)
+		}
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return ReadStmt{
+			Target:   src,
+			MaybeVar: srcMaybeVar,
+			DestVar:  targetTok.Literal,
+			Line:     tok.Line,
+			Col:      tok.Col,
+		}, nil
+
 	case "move":
 		if p.peek().Type != lexer.TokenColon {
 			return nil, fmt.Errorf("line %d:%d: expected ':' after 'move'", tok.Line, tok.Col)

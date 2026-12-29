@@ -22,6 +22,7 @@ const (
 	OpCreateFile
 	OpCreateFileVar
 	OpWriteFile
+	OpReadFile
 	OpDeleteFile
 	OpLink
 	OpCopyFile
@@ -514,6 +515,26 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				ContentIsVar: srcIsVar,
 				ContentBuf:   srcBuf,
 				CmdBuf:       dstSym.slot,
+			})
+
+		case parser.ReadStmt:
+			dstSym, ok := l.vars[s.DestVar]
+			if !ok {
+				return fmt.Errorf("line %d:%d: undeclared variable %q", s.Line, s.Col, s.DestVar)
+			}
+			if dstSym.typ != parser.TypeString {
+				return fmt.Errorf("line %d:%d: read target %q must be string", s.Line, s.Col, s.DestVar)
+			}
+			path, pathIsVar, pathBuf, err := l.resolvePathOperand(s.Target, s.MaybeVar, "read source", s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{
+				Op:        OpReadFile,
+				Path:      path,
+				PathIsVar: pathIsVar,
+				CmdBuf:    pathBuf,
+				Slot:      dstSym.slot,
 			})
 
 		case parser.RunStmt:

@@ -1180,3 +1180,31 @@ show: url
 		t.Fatalf("file got %q, want %q", string(b), wantFile)
 	}
 }
+
+func TestReadFile(t *testing.T) {
+	dir := t.TempDir()
+	f1 := filepath.Join(dir, "a.txt")
+	f2 := filepath.Join(dir, "b.txt")
+	missing := filepath.Join(dir, "missing.txt")
+	if err := os.WriteFile(f1, []byte("hello rook"), 0o644); err != nil {
+		t.Fatalf("write f1: %v", err)
+	}
+	if err := os.WriteFile(f2, []byte("from-var"), 0o644); err != nil {
+		t.Fatalf("write f2: %v", err)
+	}
+	src := `
+string c1
+string c2
+string c3 = "prev"
+string p2 = "` + f2 + `"
+read: ` + f1 + ` --> c1
+read: p2 --> c2
+read: ` + missing + ` --> c3
+show: "c1={c1}|c2={c2}|c3={c3}"
+`
+	got := compileAndRun(t, src, "")
+	want := "c1=hello rook|c2=from-var|c3=\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

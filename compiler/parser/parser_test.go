@@ -935,3 +935,31 @@ when (a == b) --> show: "same"
 		t.Fatalf("unexpected w0 cond: %#v", w0.Cond)
 	}
 }
+
+func TestParseRead(t *testing.T) {
+	src := `
+string content
+string p = "/tmp/test.txt"
+read: /tmp/foo.txt --> content
+read: p --> content
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 4 {
+		t.Fatalf("got %d statements, want 4", len(prog.Statements))
+	}
+	r0 := prog.Statements[2].(ReadStmt)
+	if r0.Target != "/tmp/foo.txt" || r0.MaybeVar || r0.DestVar != "content" {
+		t.Fatalf("unexpected r0: %#v", r0)
+	}
+	r1 := prog.Statements[3].(ReadStmt)
+	if r1.Target != "p" || !r1.MaybeVar || r1.DestVar != "content" {
+		t.Fatalf("unexpected r1: %#v", r1)
+	}
+}

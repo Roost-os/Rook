@@ -29,6 +29,17 @@ type RmdirStmt struct {
 
 func (RmdirStmt) stmtNode() {}
 
+// ReadStmt represents `read: <target> --> <var>`.
+type ReadStmt struct {
+	Target   string
+	MaybeVar bool
+	DestVar  string
+	Line     int
+	Col      int
+}
+
+func (ReadStmt) stmtNode() {}
+
 // ChmodStmt represents `chmod: 0755 --> <target>`.
 type ChmodStmt struct {
 	Mode     uint32

@@ -399,3 +399,53 @@ func emitChownNameHelper(a *asm, envpOff int, runArgvOff int, wstatusOff int) {
 	a.label("cn_done")
 	a.emit(0xc3)
 }
+
+// emitReadFileHelper emits fn_read_file(rdi = pathPtr, rsi = dstBufPtr):
+// reads up to 255 bytes into dstBufPtr and null-terminates it ("" on open failure).
+func emitReadFileHelper(a *asm) {
+	a.label("fn_read_file")
+	a.emit(0x53)             // push rbx
+	a.emit(0x41, 0x55)       // push r13
+	a.emit(0x41, 0x56)       // push r14
+	a.emit(0x48, 0x89, 0xf3) // mov rbx, rsi
+	a.emit(0xc6, 0x03, 0x00) // mov byte [rbx], 0
+
+	// sys_openat(AT_FDCWD=-100, pathPtr, O_RDONLY=0, 0)
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x31, 0xd2)                               // xor edx, edx
+	a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0x00, 0x00) // mov rax, 257
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "rf_done")                           // js rf_done
+
+	a.emit(0x49, 0x89, 0xc5)                         // mov r13, rax (fd)
+	a.emit(0x49, 0xc7, 0xc6, 0xff, 0x00, 0x00, 0x00) // mov r14, 255
+
+	a.label("rf_loop")
+	a.emit(0x4d, 0x85, 0xf6) // test r14, r14
+	a.jcc(0x84, "rf_close")  // jz rf_close
+	a.emit(0x4c, 0x89, 0xef) // mov rdi, r13
+	a.emit(0x48, 0x89, 0xde) // mov rsi, rbx
+	a.emit(0x4c, 0x89, 0xf2) // mov rdx, r14
+	a.emit(0x31, 0xc0)       // xor eax, eax (sys_read = 0)
+	a.emit(0x0f, 0x05)       // syscall
+	a.emit(0x48, 0x83, 0xf8, 0x00)
+	a.jcc(0x8e, "rf_close")  // jle rf_close
+	a.emit(0x48, 0x01, 0xc3) // add rbx, rax
+	a.emit(0x49, 0x29, 0xc6) // sub r14, rax
+	a.jmp("rf_loop")
+
+	a.label("rf_close")
+	a.emit(0xc6, 0x03, 0x00)                         // mov byte [rbx], 0
+	a.emit(0x4c, 0x89, 0xef)                         // mov rdi, r13
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0x00, 0x00, 0x00) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+
+	a.label("rf_done")
+	a.emit(0x41, 0x5e) // pop r14
+	a.emit(0x41, 0x5d) // pop r13
+	a.emit(0x5b)       // pop rbx
+	a.emit(0xc3)       // ret
+}

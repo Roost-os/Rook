@@ -6,7 +6,64 @@ import (
 	"github.com/Roost-os/Rook/compiler/parser"
 )
 
+func (l *lowerer) resolveStrCondSide(val string, isVar bool, line, col int) (string, bool, int, error) {
+	if !isVar {
+		return val, false, 0, nil
+	}
+	sym, ok := l.vars[val]
+	if !ok {
+		return "", false, 0, fmt.Errorf("line %d:%d: undeclared variable %q", line, col, val)
+	}
+	if sym.typ != parser.TypeString {
+		return "", false, 0, fmt.Errorf("line %d:%d: cannot compare non-string variable %q as string", line, col, val)
+	}
+	return "", true, sym.slot, nil
+}
+
+func (l *lowerer) isStringOperand(op parser.IntOperand) bool {
+	if !op.IsVar {
+		return false
+	}
+	sym, ok := l.vars[op.VarName]
+	return ok && sym.typ == parser.TypeString
+}
+
 func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, line, col int) error {
+	if cond.Kind == "str_cmp" || ((cond.Op == "==" || cond.Op == "!=") && (l.isStringOperand(cond.Left) || l.isStringOperand(cond.Right))) {
+		op := cond.Op
+		if negate {
+			op = negateCond(op)
+		}
+		leftVal, leftIsVar := cond.StrLeft, cond.StrLeftIsVar
+		rightVal, rightIsVar := cond.StrRight, cond.StrRightIsVar
+		if cond.Kind != "str_cmp" {
+			if !cond.Left.IsVar || !cond.Right.IsVar {
+				return fmt.Errorf("line %d:%d: cannot compare string with number", line, col)
+			}
+			leftVal, leftIsVar = cond.Left.VarName, true
+			rightVal, rightIsVar = cond.Right.VarName, true
+		}
+		lText, lIsVar, lBuf, err := l.resolveStrCondSide(leftVal, leftIsVar, line, col)
+		if err != nil {
+			return err
+		}
+		rPath, rIsVar, rBuf, err := l.resolveStrCondSide(rightVal, rightIsVar, line, col)
+		if err != nil {
+			return err
+		}
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:           OpJumpIfStr,
+			Text:         lText,
+			ContentIsVar: lIsVar,
+			ContentBuf:   lBuf,
+			Path:         rPath,
+			PathIsVar:    rIsVar,
+			CmdBuf:       rBuf,
+			Negated:      op == "!=",
+			Label:        label,
+		})
+		return nil
+	}
 	if cond.Kind == "is_root" {
 		wantNotRoot := cond.Negated != negate
 		l.mod.Instrs = append(l.mod.Instrs, Instr{

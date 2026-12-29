@@ -43,3 +43,19 @@ when (exists(cfg)) --> run: 'cat /tmp/cfg.rk'
 when (status != 0) --> show: "last command failed"
 when (is_root()) --> show: "running as root"
 ```
+
+## String Comparisons (`==` and `!=`)
+
+You can compare `string` variables and literals using `==` and `!=` inside `if`, `else if`, `while`, `do ... while`, and `when`:
+
+```rook
+string cmd = arg(1)
+
+if (cmd == "install") {
+    show: "installing"
+} else if (cmd != "help") {
+    show: "unknown command"
+}
+
+when (cmd == "help") --> show: "usage: app <install|help>"
+```

@@ -1149,3 +1149,34 @@ show: "hello {user}, port={port}, v={ver}, literal={unknown}"
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestWriteAndSetEnvInterpolation(t *testing.T) {
+	dir := t.TempDir()
+	outFile := filepath.Join(dir, "cfg.txt")
+	src := `
+string host = "localhost"
+int port = 9090
+float ratio = 2.5
+create: ` + outFile + `
+string p = "` + outFile + `"
+write(p) {"host={host} port={port}\n"}
+edit: p --> write(p) {"ratio={ratio}\n"}
+edit: p --> write(p) {'raw={host}'}
+set_env: ROOK_URL = "http://{host}:{port}"
+string url
+get_env: ROOK_URL --> url
+show: url
+`
+	got := compileAndRun(t, src, "")
+	if got != "http://localhost:9090\n" {
+		t.Fatalf("stdout got %q, want %q", got, "http://localhost:9090\n")
+	}
+	b, err := os.ReadFile(outFile)
+	if err != nil {
+		t.Fatalf("read failed: %v", err)
+	}
+	wantFile := "host=localhost port=9090\nratio=2.5\nraw={host}"
+	if string(b) != wantFile {
+		t.Fatalf("file got %q, want %q", string(b), wantFile)
+	}
+}

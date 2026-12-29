@@ -47,6 +47,11 @@ const (
 	OpJumpIfExists
 	OpJumpIfRoot
 	OpJumpIfStr
+	OpBufClear
+	OpBufAppendLit
+	OpBufAppendStr
+	OpBufAppendInt
+	OpBufAppendFloat
 	OpExit
 	OpExitVar
 )
@@ -167,6 +172,62 @@ func (l *lowerer) emitInterpolatedShow(text string) {
 		i++
 	}
 	flushLit(true)
+}
+
+func (l *lowerer) buildInterpolatedBuf(text string) (int, bool) {
+	if !strings.Contains(text, "{") {
+		return 0, false
+	}
+	hasVar := false
+	for i := 0; i < len(text); i++ {
+		if text[i] == '{' {
+			end := strings.IndexByte(text[i+1:], '}')
+			if end > 0 {
+				if _, ok := l.vars[text[i+1:i+1+end]]; ok {
+					hasVar = true
+					break
+				}
+			}
+		}
+	}
+	if !hasVar {
+		return 0, false
+	}
+	dstBuf := l.allocCmdBuf()
+	l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpBufClear, CmdBuf: dstBuf})
+	i := 0
+	var lit strings.Builder
+	flushLit := func() {
+		if lit.Len() > 0 {
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpBufAppendLit, CmdBuf: dstBuf, Text: lit.String()})
+			lit.Reset()
+		}
+	}
+	for i < len(text) {
+		if text[i] == '{' {
+			end := strings.IndexByte(text[i+1:], '}')
+			if end > 0 {
+				name := text[i+1 : i+1+end]
+				if sym, ok := l.vars[name]; ok {
+					flushLit()
+					switch sym.typ {
+					case parser.TypeInt:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpBufAppendInt, CmdBuf: dstBuf, Slot: sym.slot})
+					case parser.TypeFloat:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpBufAppendFloat, CmdBuf: dstBuf, Slot: sym.slot})
+					case parser.TypeString:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpBufAppendStr, CmdBuf: dstBuf, ContentBuf: sym.slot})
+					}
+					i += end + 2
+					continue
+				}
+			}
+		}
+		lit.WriteByte(text[i])
+		i++
+	}
+	flushLit()
+	return dstBuf, true
 }
 
 func (l *lowerer) newLabel(prefix string) string {
@@ -411,6 +472,11 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				}
 				valIsVar = true
 				valBuf = sym.slot
+			} else if !s.SingleQuoted {
+				if tmpBuf, ok := l.buildInterpolatedBuf(s.Value); ok {
+					valIsVar = true
+					valBuf = tmpBuf
+				}
 			}
 			l.mod.Instrs = append(l.mod.Instrs, Instr{
 				Op:         OpSetEnv,
@@ -569,6 +635,11 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 					contentBuf = csym.slot
 				} else {
 					contentText = s.Content + "\n"
+				}
+			} else if !s.SingleQuoted {
+				if tmpBuf, ok := l.buildInterpolatedBuf(contentText); ok {
+					contentIsVar = true
+					contentBuf = tmpBuf
 				}
 			}
 			if sym, ok := l.vars[s.Target]; ok {
@@ -1157,6 +1228,16 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_ROOT neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpJumpIfStr:
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_STR neg=%v -> %s\n", i, instr.Negated, instr.Label)
+		case OpBufClear:
+			fmt.Fprintf(&sb, "%04d: BUF_CLEAR buf[%d]\n", i, instr.CmdBuf)
+		case OpBufAppendLit:
+			fmt.Fprintf(&sb, "%04d: BUF_APPEND_LIT buf[%d] %q\n", i, instr.CmdBuf, instr.Text)
+		case OpBufAppendStr:
+			fmt.Fprintf(&sb, "%04d: BUF_APPEND_STR buf[%d] += buf[%d]\n", i, instr.CmdBuf, instr.ContentBuf)
+		case OpBufAppendInt:
+			fmt.Fprintf(&sb, "%04d: BUF_APPEND_INT buf[%d] += slot[%d]\n", i, instr.CmdBuf, instr.Slot)
+		case OpBufAppendFloat:
+			fmt.Fprintf(&sb, "%04d: BUF_APPEND_FLOAT buf[%d] += slot[%d]\n", i, instr.CmdBuf, instr.Slot)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
 		case OpExitVar:

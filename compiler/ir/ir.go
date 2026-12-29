@@ -127,6 +127,48 @@ type lowerer struct {
 	loopStack     []loopLabels
 }
 
+func (l *lowerer) emitInterpolatedShow(text string) {
+	if !strings.Contains(text, "{") {
+		l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrint, Text: text + "\n"})
+		return
+	}
+	i := 0
+	var lit strings.Builder
+	flushLit := func(addNL bool) {
+		if addNL {
+			lit.WriteByte('\n')
+		}
+		if lit.Len() > 0 {
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrint, Text: lit.String()})
+			lit.Reset()
+		}
+	}
+	for i < len(text) {
+		if text[i] == '{' {
+			end := strings.IndexByte(text[i+1:], '}')
+			if end > 0 {
+				name := text[i+1 : i+1+end]
+				if sym, ok := l.vars[name]; ok {
+					flushLit(false)
+					switch sym.typ {
+					case parser.TypeInt:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintInt, Slot: sym.slot, Negated: true})
+					case parser.TypeFloat:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintFloat, Slot: sym.slot, Negated: true})
+					case parser.TypeString:
+						l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpPrintString, CmdBuf: sym.slot, Negated: true})
+					}
+					i += end + 2
+					continue
+				}
+			}
+		}
+		lit.WriteByte(text[i])
+		i++
+	}
+	flushLit(true)
+}
+
 func (l *lowerer) newLabel(prefix string) string {
 	*l.labelSeq++
 	return fmt.Sprintf("L_%s_%d", prefix, *l.labelSeq)
@@ -307,10 +349,7 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 
 		case parser.ShowStmt:
 			if !s.IsVar {
-				l.mod.Instrs = append(l.mod.Instrs, Instr{
-					Op:   OpPrint,
-					Text: s.Text + "\n",
-				})
+				l.emitInterpolatedShow(s.Text)
 				continue
 			}
 			sym, ok := l.vars[s.VarName]

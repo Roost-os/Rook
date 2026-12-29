@@ -1135,3 +1135,17 @@ when ("install" == cmd) --> show: "lit_left"
 		t.Fatalf("remove got (%q, %v)", string(out2), err)
 	}
 }
+
+func TestShowInterpolation(t *testing.T) {
+	src := `
+string user = "rook"
+int port = 8080
+float ver = 1.5
+show: "hello {user}, port={port}, v={ver}, literal={unknown}"
+`
+	got := compileAndRun(t, src, "")
+	want := "hello rook, port=8080, v=1.5, literal={unknown}\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

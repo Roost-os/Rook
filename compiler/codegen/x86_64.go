@@ -297,6 +297,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintInt = true
 		case ir.OpPrintString:
 			needPrintString = true
+			if instr.Negated {
+				needPrintRaw = true
+			}
 		case ir.OpJumpIfStr:
 			needStrEq = true
 		case ir.OpTakeInt:
@@ -805,7 +808,11 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 
 		case ir.OpPrintString:
 			a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + buf]
-			a.call("fn_print_string")
+			if instr.Negated {
+				a.call("fn_print_raw")
+			} else {
+				a.call("fn_print_string")
+			}
 
 		case ir.OpAssignInt:
 			a.loadRax(instr.Left)
@@ -953,11 +960,19 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 
 		case ir.OpPrintInt:
 			a.movRaxFromBss(instr.Slot * 8)
-			a.call("fn_print_int")
+			if instr.Negated {
+				a.call("fn_print_int_raw")
+			} else {
+				a.call("fn_print_int")
+			}
 
 		case ir.OpPrintFloat:
 			a.movsdXmm0FromBss(instr.Slot * 8)
-			a.call("fn_print_float")
+			if instr.Negated {
+				a.call("fn_print_float_raw")
+			} else {
+				a.call("fn_print_float")
+			}
 
 		case ir.OpTakeInt:
 			a.call("fn_take_int")

@@ -88,6 +88,11 @@ func emitPrintFloatHelper(a *asm, outBufOff int) {
 	dotCharOff := a.addRodata([]byte{'.'})
 
 	a.label("fn_print_float")
+	a.emit(0x41, 0xbc, 0x01, 0, 0, 0) // mov r12d, 1
+	a.jmp("pf_common")
+	a.label("fn_print_float_raw")
+	a.emit(0x45, 0x31, 0xe4) // xor r12d, r12d
+	a.label("pf_common")
 	// Compare xmm0 with 0.0: ucomisd xmm0, [rip + zeroOff] -> 66 0f 2e 05 <disp32>
 	a.emit(0x66, 0x0f, 0x2e, 0x05)
 	dispOff := len(a.code)
@@ -205,10 +210,13 @@ func emitPrintFloatHelper(a *asm, outBufOff int) {
 	a.jmp("pf_trim_loop")
 
 	a.label("pf_trim_done")
+	a.emit(0x45, 0x85, 0xe4) // test r12d, r12d
+	a.jcc(0x84, "pf_write_now")
 	// Append '\n' at [rsi + rdx] -> c6 04 16 0a
 	a.emit(0xc6, 0x04, 0x16, 0x0a)
 	// inc rdx -> 48 ff c2
 	a.emit(0x48, 0xff, 0xc2)
+	a.label("pf_write_now")
 	// sys_write(1, rsi, rdx)
 	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
 	a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0)

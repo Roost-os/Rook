@@ -73,6 +73,22 @@ func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, 
 		})
 		return nil
 	}
+	if cond.Kind == "has_cmd" {
+		wantMissing := cond.Negated != negate
+		cmdText, cmdIsVar, cmdBuf, err := l.resolveStrCondSide(cond.StrLeft, cond.StrLeftIsVar, line, col)
+		if err != nil {
+			return err
+		}
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:           OpJumpIfCmd,
+			Text:         cmdText,
+			ContentIsVar: cmdIsVar,
+			ContentBuf:   cmdBuf,
+			Negated:      wantMissing,
+			Label:        label,
+		})
+		return nil
+	}
 	if cond.Kind == "contains" {
 		wantNotContains := cond.Negated != negate
 		path, pathIsVar, pathBuf, err := l.resolvePathOperand(cond.StrLeft, cond.StrLeftIsVar, "contains target", line, col)

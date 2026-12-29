@@ -1234,3 +1234,29 @@ when (!contains(` + missing + `, "anything")) --> show: "hit4"
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestHasCmdCheck(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "mytool")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatalf("write bin: %v", err)
+	}
+	src := `
+string c = "sh"
+if (has_cmd("sh")) {
+	show: "sh_ok"
+}
+if (has_cmd(c)) {
+	show: "var_ok"
+}
+if (!has_cmd("definitely_missing_rook_cmd_999")) {
+	show: "miss_ok"
+}
+when (has_cmd("` + bin + `")) --> show: "path_ok"
+`
+	got := compileAndRun(t, src, "")
+	want := "sh_ok\nvar_ok\nmiss_ok\npath_ok\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

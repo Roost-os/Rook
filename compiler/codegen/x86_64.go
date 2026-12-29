@@ -287,7 +287,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envCountOff := envTableOff + 256*8
 	bssSize := uint64(envCountOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needBufInterp, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needReadFile, needFileContains, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needBufInterp, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needHasCmd, needCreateFile, needWriteFile, needReadFile, needFileContains, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -304,6 +304,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needStrEq = true
 		case ir.OpJumpIfContains:
 			needFileContains = true
+		case ir.OpJumpIfCmd:
+			needHasCmd = true
 		case ir.OpBufClear, ir.OpBufAppendLit, ir.OpBufAppendStr, ir.OpBufAppendInt, ir.OpBufAppendFloat:
 			needBufInterp = true
 		case ir.OpTakeInt:
@@ -399,7 +401,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	a.emit(0x4c, 0x89, 0xc0) // mov rax, r8
 	a.movBssFromRax(8)       // store into slot[1] (argc)
 
-	if needRun || needGetEnv || needSetEnv {
+	if needRun || needGetEnv || needSetEnv || needHasCmd {
 		// Copy initial envp pointers from stack into mutable envTableOff in .bss
 		a.emit(0x48, 0x8b, 0x0c, 0x24)       // mov rcx, [rsp]
 		a.emit(0x48, 0x8d, 0x74, 0xcc, 0x10) // lea rsi, [rsp + rcx*8 + 16]
@@ -989,6 +991,21 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.jcc(0x85, instr.Label) // jnz
 			}
 
+		case ir.OpJumpIfCmd:
+			if instr.ContentIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + cmdBuf]
+			} else {
+				cOff := a.addRodata(append([]byte(instr.Text), 0))
+				a.leaRodata(0x3d, cOff) // lea rdi, [rip + cOff]
+			}
+			a.call("fn_has_cmd")
+			a.emit(0x48, 0x85, 0xc0) // test rax, rax
+			if instr.Negated {
+				a.jcc(0x84, instr.Label) // jz
+			} else {
+				a.jcc(0x85, instr.Label) // jnz
+			}
+
 		case ir.OpJumpIfRoot:
 			a.emit(0x48, 0xc7, 0xc0, 0x6b, 0x00, 0x00, 0x00) // mov rax, 107 (sys_geteuid)
 			a.emit(0x0f, 0x05)                               // syscall
@@ -1129,6 +1146,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needSetEnv {
 		emitSetEnvHelper(a, envpOff)
+	}
+	if needHasCmd {
+		emitHasCmdHelper(a, envpOff)
 	}
 
 	codeLen := len(a.code)

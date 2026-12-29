@@ -222,11 +222,12 @@ func (p *parser) parseWrite(tok lexer.Token, appendMode bool) (WriteStmt, error)
 		if p.peek().Type == lexer.TokenRBrace {
 			p.next()
 			return WriteStmt{
-				Target:  targetTok.Literal,
-				Content: cur.Literal,
-				Append:  appendMode,
-				Line:    tok.Line,
-				Col:     tok.Col,
+				Target:       targetTok.Literal,
+				Content:      cur.Literal,
+				SingleQuoted: cur.Type == lexer.TokenSingleString,
+				Append:       appendMode,
+				Line:         tok.Line,
+				Col:          tok.Col,
 			}, nil
 		}
 		p.pos = saved

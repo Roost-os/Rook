@@ -47,11 +47,12 @@ func (p *parser) parseGetEnv(tok lexer.Token) (GetEnvStmt, error) {
 
 // SetEnvStmt represents `set_env: KEY = "value"` or `set_env: KEY = strVar`.
 type SetEnvStmt struct {
-	Key   string
-	Value string
-	IsVar bool
-	Line  int
-	Col   int
+	Key          string
+	Value        string
+	IsVar        bool
+	SingleQuoted bool
+	Line         int
+	Col          int
 }
 
 func (SetEnvStmt) stmtNode() {}
@@ -81,5 +82,12 @@ func (p *parser) parseSetEnv(tok lexer.Token) (SetEnvStmt, error) {
 	if err := p.expectEndOfStmt(); err != nil {
 		return SetEnvStmt{}, err
 	}
-	return SetEnvStmt{Key: keyTok.Literal, Value: valTok.Literal, IsVar: isVar, Line: tok.Line, Col: tok.Col}, nil
+	return SetEnvStmt{
+		Key:          keyTok.Literal,
+		Value:        valTok.Literal,
+		IsVar:        isVar,
+		SingleQuoted: valTok.Type == lexer.TokenSingleString,
+		Line:         tok.Line,
+		Col:          tok.Col,
+	}, nil
 }

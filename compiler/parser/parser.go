@@ -110,6 +110,7 @@ type WriteStmt struct {
 	Target          string
 	Content         string
 	ContentMaybeVar bool
+	SingleQuoted    bool
 	Append          bool
 	Line            int
 	Col             int

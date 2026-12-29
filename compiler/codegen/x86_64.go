@@ -401,7 +401,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	a.emit(0x4c, 0x89, 0xc0) // mov rax, r8
 	a.movBssFromRax(8)       // store into slot[1] (argc)
 
-	if needRun || needGetEnv || needSetEnv {
+	if needRun || needGetEnv || needSetEnv || needHasCmd {
 		// Copy initial envp pointers from stack into mutable envTableOff in .bss
 		a.emit(0x48, 0x8b, 0x0c, 0x24)       // mov rcx, [rsp]
 		a.emit(0x48, 0x8d, 0x74, 0xcc, 0x10) // lea rsi, [rsp + rcx*8 + 16]

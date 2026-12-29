@@ -991,3 +991,31 @@ when (!contains(p, needle)) --> show: "no"
 		t.Fatalf("unexpected c1: %#v", c1)
 	}
 }
+
+func TestParseHasCmd(t *testing.T) {
+	src := `
+if (has_cmd("sh")) {
+	show: "yes"
+}
+when (!has_cmd(cmdName)) --> show: "missing"
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	h0 := prog.Statements[0].(IfStmt).Branches[0].Cond
+	if h0.Kind != "has_cmd" || h0.Negated || h0.StrLeft != "sh" || h0.StrLeftIsVar {
+		t.Fatalf("unexpected h0: %#v", h0)
+	}
+	h1 := prog.Statements[1].(WhenStmt).Cond
+	if h1.Kind != "has_cmd" || !h1.Negated || h1.StrLeft != "cmdName" || !h1.StrLeftIsVar {
+		t.Fatalf("unexpected h1: %#v", h1)
+	}
+}

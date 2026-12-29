@@ -287,7 +287,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envCountOff := envTableOff + 256*8
 	bssSize := uint64(envCountOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needBufInterp, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -302,6 +302,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			}
 		case ir.OpJumpIfStr:
 			needStrEq = true
+		case ir.OpBufClear, ir.OpBufAppendLit, ir.OpBufAppendStr, ir.OpBufAppendInt, ir.OpBufAppendFloat:
+			needBufInterp = true
 		case ir.OpTakeInt:
 			needTakeInt = true
 		case ir.OpTakeFloat:
@@ -814,6 +816,31 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.call("fn_print_string")
 			}
 
+		case ir.OpBufClear:
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			a.emit(0xc6, 0x07, 0x00)                   // mov byte [rdi], 0
+
+		case ir.OpBufAppendLit:
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			litOff := a.addRodata(append([]byte(instr.Text), 0))
+			a.leaRodata(0x35, litOff) // lea rsi, [rip + litOff]
+			a.call("fn_buf_append_z")
+
+		case ir.OpBufAppendStr:
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256)     // lea rdi, [rip + dstBuf]
+			a.leaBss(0x35, cmdBufOff+instr.ContentBuf*256) // lea rsi, [rip + srcBuf]
+			a.call("fn_buf_append_z")
+
+		case ir.OpBufAppendInt:
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			a.movRaxFromBss(instr.Slot * 8)
+			a.call("fn_buf_append_int")
+
+		case ir.OpBufAppendFloat:
+			a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + dstBuf]
+			a.movsdXmm0FromBss(instr.Slot * 8)
+			a.call("fn_buf_append_float")
+
 		case ir.OpAssignInt:
 			a.loadRax(instr.Left)
 			switch instr.BinOp {
@@ -1016,6 +1043,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needStrEq {
 		emitStrEqHelper(a)
+	}
+	if needBufInterp {
+		emitBufAppendHelpers(a)
 	}
 	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)

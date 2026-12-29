@@ -906,3 +906,32 @@ set_env: ROOK_USER = userVar
 		t.Fatalf("unexpected s1: %#v", s1)
 	}
 }
+
+func TestParseStringCmp(t *testing.T) {
+	src := `
+if (cmd == "install") {
+	show: "ok"
+}
+when ("a" != b) --> show: "diff"
+when (a == b) --> show: "same"
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 3 {
+		t.Fatalf("got %d statements, want 3", len(prog.Statements))
+	}
+	is := prog.Statements[0].(IfStmt)
+	if is.Branches[0].Cond.Kind != "str_cmp" || !is.Branches[0].Cond.StrLeftIsVar || is.Branches[0].Cond.StrRight != "install" {
+		t.Fatalf("unexpected if cond: %#v", is.Branches[0].Cond)
+	}
+	w0 := prog.Statements[1].(WhenStmt)
+	if w0.Cond.Kind != "str_cmp" || w0.Cond.StrLeft != "a" || !w0.Cond.StrRightIsVar || w0.Cond.Op != "!=" {
+		t.Fatalf("unexpected w0 cond: %#v", w0.Cond)
+	}
+}

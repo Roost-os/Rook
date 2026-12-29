@@ -1112,3 +1112,26 @@ when (status == 0) --> show: "env_verified"
 		t.Fatalf("got (%q, %v), want %q", string(out), err, "prod\nenv_verified\n")
 	}
 }
+
+func TestStringCmp(t *testing.T) {
+	bin := compileBin(t, `
+string cmd = arg(1)
+string target = "install"
+if (cmd == "install") {
+    show: "installing"
+} else {
+    show: "other"
+}
+when (cmd == target) --> show: "matched_var"
+when (cmd != "remove") --> show: "not_remove"
+when ("install" == cmd) --> show: "lit_left"
+`)
+	out1, err := exec.Command(bin, "install").CombinedOutput()
+	if err != nil || string(out1) != "installing\nmatched_var\nnot_remove\nlit_left\n" {
+		t.Fatalf("install got (%q, %v)", string(out1), err)
+	}
+	out2, err := exec.Command(bin, "remove").CombinedOutput()
+	if err != nil || string(out2) != "other\n" {
+		t.Fatalf("remove got (%q, %v)", string(out2), err)
+	}
+}

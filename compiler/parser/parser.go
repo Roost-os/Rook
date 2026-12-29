@@ -375,6 +375,15 @@ type ExitStmt struct {
 
 func (ExitStmt) stmtNode() {}
 
+// SleepStmt represents `sleep: <seconds>` or `sleep: <intVar>`.
+type SleepStmt struct {
+	Seconds IntOperand
+	Line    int
+	Col     int
+}
+
+func (SleepStmt) stmtNode() {}
+
 type parser struct {
 	tokens []lexer.Token
 	pos    int
@@ -600,6 +609,20 @@ func (p *parser) parseStmt() (Stmt, error) {
 			return nil, err
 		}
 		return ExitStmt{Code: op, Line: tok.Line, Col: tok.Col}, nil
+
+	case "sleep":
+		if p.peek().Type != lexer.TokenColon {
+			return nil, fmt.Errorf("line %d:%d: expected ':' after 'sleep'", tok.Line, tok.Col)
+		}
+		p.next()
+		op, err := p.parseIntOperand()
+		if err != nil {
+			return nil, err
+		}
+		if err := p.expectEndOfStmt(); err != nil {
+			return nil, err
+		}
+		return SleepStmt{Seconds: op, Line: tok.Line, Col: tok.Col}, nil
 
 	case "arg":
 		return p.parseArgStmt(tok)

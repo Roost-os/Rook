@@ -47,6 +47,7 @@ const (
 	OpJumpIfFloat
 	OpJumpIfExists
 	OpJumpIfContains
+	OpJumpIfCmd
 	OpJumpIfRoot
 	OpJumpIfStr
 	OpBufClear

@@ -73,6 +73,29 @@ func (l *lowerer) emitCondJump(cond parser.CondExpr, label string, negate bool, 
 		})
 		return nil
 	}
+	if cond.Kind == "contains" {
+		wantNotContains := cond.Negated != negate
+		path, pathIsVar, pathBuf, err := l.resolvePathOperand(cond.StrLeft, cond.StrLeftIsVar, "contains target", line, col)
+		if err != nil {
+			return err
+		}
+		needle, needleIsVar, needleBuf, err := l.resolveStrCondSide(cond.StrRight, cond.StrRightIsVar, line, col)
+		if err != nil {
+			return err
+		}
+		l.mod.Instrs = append(l.mod.Instrs, Instr{
+			Op:           OpJumpIfContains,
+			Path:         path,
+			PathIsVar:    pathIsVar,
+			CmdBuf:       pathBuf,
+			Text:         needle,
+			ContentIsVar: needleIsVar,
+			ContentBuf:   needleBuf,
+			Negated:      wantNotContains,
+			Label:        label,
+		})
+		return nil
+	}
 	if cond.Kind == "exists" {
 		wantNotExists := cond.Negated != negate
 		if sym, ok := l.vars[cond.Target]; ok {

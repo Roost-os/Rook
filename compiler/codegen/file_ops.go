@@ -449,3 +449,105 @@ func emitReadFileHelper(a *asm) {
 	a.emit(0x5b)       // pop rbx
 	a.emit(0xc3)       // ret
 }
+
+// emitFileContainsHelper emits fn_file_contains(rdi = pathPtr, rsi = needlePtr) -> rax (1/0).
+func emitFileContainsHelper(a *asm) {
+	a.label("fn_file_contains")
+	a.emit(0x53)             // push rbx
+	a.emit(0x41, 0x54)       // push r12
+	a.emit(0x41, 0x55)       // push r13
+	a.emit(0x41, 0x56)       // push r14
+	a.emit(0x41, 0x57)       // push r15
+	a.emit(0x49, 0x89, 0xf4) // mov r12, rsi (needlePtr)
+
+	// sys_openat(AT_FDCWD=-100, pathPtr, O_RDONLY=0, 0)
+	a.emit(0x48, 0x89, 0xfe)                         // mov rsi, rdi
+	a.emit(0x48, 0xc7, 0xc7, 0x9c, 0xff, 0xff, 0xff) // mov rdi, -100
+	a.emit(0x31, 0xd2)                               // xor edx, edx
+	a.emit(0x45, 0x31, 0xd2)                         // xor r10d, r10d
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0x01, 0x00, 0x00) // mov rax, 257
+	a.emit(0x0f, 0x05)                               // syscall
+	a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+	a.jcc(0x88, "fc_open_fail")                      // js fc_open_fail
+
+	a.emit(0x49, 0x89, 0xc5)                         // mov r13, rax (fd)
+	a.emit(0x48, 0x81, 0xec, 0x00, 0x10, 0x00, 0x00) // sub rsp, 4096
+	a.emit(0x48, 0x89, 0xe3)                         // mov rbx, rsp
+	a.emit(0x49, 0xc7, 0xc6, 0x00, 0x10, 0x00, 0x00) // mov r14, 4096 (remaining)
+	a.emit(0x4d, 0x31, 0xff)                         // xor r15, r15 (hayLen)
+
+	a.label("fc_read_loop")
+	a.emit(0x4d, 0x85, 0xf6)       // test r14, r14
+	a.jcc(0x84, "fc_read_done")    // jz fc_read_done
+	a.emit(0x4c, 0x89, 0xef)       // mov rdi, r13
+	a.emit(0x4a, 0x8d, 0x34, 0x3b) // lea rsi, [rbx + r15]
+	a.emit(0x4c, 0x89, 0xf2)       // mov rdx, r14
+	a.emit(0x31, 0xc0)             // xor eax, eax (sys_read = 0)
+	a.emit(0x0f, 0x05)             // syscall
+	a.emit(0x48, 0x83, 0xf8, 0x00)
+	a.jcc(0x8e, "fc_read_done") // jle fc_read_done
+	a.emit(0x49, 0x01, 0xc7)    // add r15, rax
+	a.emit(0x49, 0x29, 0xc6)    // sub r14, rax
+	a.jmp("fc_read_loop")
+
+	a.label("fc_read_done")
+	a.emit(0x4c, 0x89, 0xef)                         // mov rdi, r13
+	a.emit(0x48, 0xc7, 0xc0, 0x03, 0x00, 0x00, 0x00) // mov rax, 3 (sys_close)
+	a.emit(0x0f, 0x05)
+
+	// needleLen -> r14
+	a.emit(0x4d, 0x31, 0xf6) // xor r14, r14
+	a.label("fc_nlen")
+	a.emit(0x43, 0x80, 0x3c, 0x34, 0x00) // cmp byte [r12 + r14], 0
+	a.jcc(0x84, "fc_nlen_done")
+	a.emit(0x49, 0xff, 0xc6) // inc r14
+	a.jmp("fc_nlen")
+	a.label("fc_nlen_done")
+	a.emit(0x4d, 0x85, 0xf6) // test r14, r14
+	a.jcc(0x84, "fc_found")
+	a.emit(0x4d, 0x39, 0xf7) // cmp r15, r14
+	a.jcc(0x82, "fc_not_found")
+	a.emit(0x4d, 0x29, 0xf7) // sub r15, r14 (max start index)
+	a.emit(0x48, 0x31, 0xc9) // xor rcx, rcx (i = 0)
+
+	a.label("fc_outer")
+	a.emit(0x4c, 0x39, 0xf9) // cmp rcx, r15
+	a.jcc(0x87, "fc_not_found")
+	a.emit(0x48, 0x31, 0xd2) // xor rdx, rdx (j = 0)
+
+	a.label("fc_inner")
+	a.emit(0x4c, 0x39, 0xf2)       // cmp rdx, r14
+	a.jcc(0x84, "fc_found")        // je fc_found
+	a.emit(0x48, 0x8d, 0x04, 0x11) // lea rax, [rcx + rdx]
+	a.emit(0x44, 0x8a, 0x04, 0x03) // mov r8b, [rbx + rax]
+	a.emit(0x45, 0x3a, 0x04, 0x14) // cmp r8b, [r12 + rdx]
+	a.jcc(0x85, "fc_next_i")       // jne fc_next_i
+	a.emit(0x48, 0xff, 0xc2)       // inc rdx
+	a.jmp("fc_inner")
+
+	a.label("fc_next_i")
+	a.emit(0x48, 0xff, 0xc1) // inc rcx
+	a.jmp("fc_outer")
+
+	a.label("fc_found")
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // mov rax, 1
+	a.jmp("fc_cleanup")
+
+	a.label("fc_not_found")
+	a.emit(0x31, 0xc0) // xor eax, eax
+
+	a.label("fc_cleanup")
+	a.emit(0x48, 0x81, 0xc4, 0x00, 0x10, 0x00, 0x00) // add rsp, 4096
+	a.jmp("fc_ret")
+
+	a.label("fc_open_fail")
+	a.emit(0x31, 0xc0) // xor eax, eax
+
+	a.label("fc_ret")
+	a.emit(0x41, 0x5f) // pop r15
+	a.emit(0x41, 0x5e) // pop r14
+	a.emit(0x41, 0x5d) // pop r13
+	a.emit(0x41, 0x5c) // pop r12
+	a.emit(0x5b)       // pop rbx
+	a.emit(0xc3)       // ret
+}

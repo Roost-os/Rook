@@ -2,6 +2,7 @@ package parser
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Roost-os/Rook/compiler/lexer"
 )
@@ -52,6 +53,71 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 			p.next()
 		}
 		return CondExpr{Kind: "exists", Target: targetTok.Literal, Negated: negated}, nil
+	}
+	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "contains" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
+		p.next() // consume 'contains'
+		p.next() // consume '('
+		var target string
+		var targetMaybeVar bool
+		cur := p.peek()
+		if cur.Type == lexer.TokenString || cur.Type == lexer.TokenSingleString {
+			p.next()
+			target = cur.Literal
+		} else {
+			var sb strings.Builder
+			tokCount := 0
+			for {
+				t := p.peek()
+				if t.Type == lexer.TokenComma {
+					break
+				}
+				if t.Type == lexer.TokenNewline || t.Type == lexer.TokenRParen || t.Type == lexer.TokenEOF {
+					return CondExpr{}, fmt.Errorf("line %d:%d: expected ',' in contains(...)", t.Line, t.Col)
+				}
+				p.next()
+				sb.WriteString(t.Literal)
+				tokCount++
+				targetMaybeVar = tokCount == 1 && t.Type == lexer.TokenIdent
+			}
+			target = sb.String()
+		}
+		if target == "" {
+			t := p.peek()
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected target in contains(...)", t.Line, t.Col)
+		}
+		if p.peek().Type != lexer.TokenComma {
+			t := p.peek()
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected ',' in contains(...), got %q", t.Line, t.Col, t.Literal)
+		}
+		p.next() // consume ','
+		needleTok := p.next()
+		var needleIsVar bool
+		switch needleTok.Type {
+		case lexer.TokenString, lexer.TokenSingleString:
+		case lexer.TokenIdent:
+			needleIsVar = true
+		default:
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected string or variable as second argument to contains(...), got %q", needleTok.Line, needleTok.Col, needleTok.Literal)
+		}
+		rp := p.next()
+		if rp.Type != lexer.TokenRParen {
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected ')' in contains(...), got %q", rp.Line, rp.Col, rp.Literal)
+		}
+		if hasParen {
+			outer := p.peek()
+			if outer.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", outer.Line, outer.Col, outer.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{
+			Kind:          "contains",
+			Negated:       negated,
+			StrLeft:       target,
+			StrLeftIsVar:  targetMaybeVar,
+			StrRight:      needleTok.Literal,
+			StrRightIsVar: needleIsVar,
+		}, nil
 	}
 	if negated {
 		t := p.peek()

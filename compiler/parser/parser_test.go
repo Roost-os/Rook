@@ -963,3 +963,31 @@ read: p --> content
 		t.Fatalf("unexpected r1: %#v", r1)
 	}
 }
+
+func TestParseContains(t *testing.T) {
+	src := `
+if (contains(/tmp/a.txt, "hello")) {
+	show: "yes"
+}
+when (!contains(p, needle)) --> show: "no"
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 2 {
+		t.Fatalf("got %d statements, want 2", len(prog.Statements))
+	}
+	c0 := prog.Statements[0].(IfStmt).Branches[0].Cond
+	if c0.Kind != "contains" || c0.Negated || c0.StrLeft != "/tmp/a.txt" || c0.StrLeftIsVar || c0.StrRight != "hello" || c0.StrRightIsVar {
+		t.Fatalf("unexpected c0: %#v", c0)
+	}
+	c1 := prog.Statements[1].(WhenStmt).Cond
+	if c1.Kind != "contains" || !c1.Negated || c1.StrLeft != "p" || !c1.StrLeftIsVar || c1.StrRight != "needle" || !c1.StrRightIsVar {
+		t.Fatalf("unexpected c1: %#v", c1)
+	}
+}

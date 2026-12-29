@@ -1,4 +1,4 @@
-# File Operations (`create:`, `write()`, `edit:`, `delete:`, `link:`, `copy:`, `move:`, `mkdir:`, `rmdir:`, `chmod:`, `chown:`)
+# File Operations (`create:`, `write()`, `edit:`, `read:`, `delete:`, `link:`, `copy:`, `move:`, `mkdir:`, `rmdir:`, `chmod:`, `chown:`)
 
 Rook provides native file handlers backed by direct Linux syscalls (`mkdirat`, `openat`, `read`, `write`, `close`, `unlinkat`, `symlinkat`, `renameat`). They work with `set` bindings (`set { a = let.hello }` or `set { a = let.mods|hello.rk }`) and `string` variables.
 
@@ -41,6 +41,19 @@ edit: a --> write(a) {added at end}
 edit: p --> write(p) {
     "appended line"
 }
+```
+
+## `read: target --> var`
+
+Reads up to 255 bytes from `target` (a path, `string` variable, or `set` binding) into a declared `string` variable. If the file cannot be opened, the destination variable is set to `""`:
+
+```rook
+string content
+read: /home/cachy/rook-test/notes.txt --> content
+show: "file={content}"
+
+string p = "/home/cachy/rook-test/from_var.txt"
+read: p --> content
 ```
 
 ## `delete:`

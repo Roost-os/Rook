@@ -534,7 +534,7 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 				Path:      path,
 				PathIsVar: pathIsVar,
 				CmdBuf:    pathBuf,
-				VarSlot:   dstSym.slot,
+				Slot:      dstSym.slot,
 			})
 
 		case parser.RunStmt:

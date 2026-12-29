@@ -637,7 +637,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				pOff := a.addRodata(append([]byte(instr.Path), 0))
 				a.leaRodata(0x3d, pOff) // lea rdi, [rip + pOff]
 			}
-			a.leaBss(0x35, cmdBufOff+instr.VarSlot*256) // lea rsi, [rip + dstBuf]
+			a.leaBss(0x35, cmdBufOff+instr.Slot*256) // lea rsi, [rip + dstBuf]
 			a.call("fn_read_file")
 
 		case ir.OpWriteFile:

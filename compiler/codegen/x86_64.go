@@ -1085,15 +1085,17 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			if instr.Left.IsVar {
 				a.movRaxFromBss(instr.Left.Slot * 8)
 			} else {
-				a.movImm64(0, instr.Left.Imm)
+				a.emit(0x48, 0xb8)
+				a.emitU32(uint32(uint64(instr.Left.Imm)))
+				a.emitU32(uint32(uint64(instr.Left.Imm) >> 32))
 			}
-			a.emit(0x48, 0x85, 0xc0) // test rax, rax
-			a.jcc(0x8e, doneLbl)     // jle doneLbl
-			a.emit(0x31, 0xc9)       // xor ecx, ecx
-			a.emit(0x51)             // push rcx (tv_nsec = 0)
-			a.emit(0x50)             // push rax (tv_sec)
-			a.emit(0x48, 0x89, 0xe7) // mov rdi, rsp
-			a.emit(0x31, 0xf6)       // xor esi, esi
+			a.emit(0x48, 0x85, 0xc0)                         // test rax, rax
+			a.jcc(0x8e, doneLbl)                             // jle doneLbl
+			a.emit(0x31, 0xc9)                               // xor ecx, ecx
+			a.emit(0x51)                                     // push rcx (tv_nsec = 0)
+			a.emit(0x50)                                     // push rax (tv_sec)
+			a.emit(0x48, 0x89, 0xe7)                         // mov rdi, rsp
+			a.emit(0x31, 0xf6)                               // xor esi, esi
 			a.emit(0x48, 0xc7, 0xc0, 0x23, 0x00, 0x00, 0x00) // mov rax, 35 (sys_nanosleep)
 			a.emit(0x0f, 0x05)
 			a.emit(0x48, 0x83, 0xc4, 0x10) // add rsp, 16

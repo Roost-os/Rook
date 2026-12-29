@@ -1260,3 +1260,31 @@ when (has_cmd("` + bin + `")) --> show: "path_ok"
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestSleep(t *testing.T) {
+	src := `
+int s = 0
+sleep: 0
+sleep: s
+show: "awake"
+`
+	got := compileAndRun(t, src, "")
+	if got != "awake\n" {
+		t.Fatalf("got %q, want %q", got, "awake\n")
+	}
+
+	drySrc := `
+int sec = 3
+sleep: 2
+sleep: sec
+`
+	bin := compileBin(t, drySrc)
+	out, err := exec.Command(bin, "--dry").CombinedOutput()
+	if err != nil {
+		t.Fatalf("run --dry failed: %v (%s)", err, string(out))
+	}
+	wantDry := "[dry-run] sleep 2\n[dry-run] sleep 3\n"
+	if string(out) != wantDry {
+		t.Fatalf("dry got %q, want %q", string(out), wantDry)
+	}
+}

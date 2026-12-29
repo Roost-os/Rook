@@ -428,3 +428,24 @@ func emitPrintRawHelper(a *asm) {
 	a.label("pr_done")
 	a.emit(0xc3)
 }
+
+func emitStrEqHelper(a *asm) {
+	// fn_str_eq(rdi = s1, rsi = s2) -> rax = 1 if equal, 0 if not equal
+	a.label("fn_str_eq")
+	a.emit(0x31, 0xd2) // xor edx, edx
+	a.label("se_cmp_loop")
+	a.emit(0x8a, 0x0c, 0x17) // mov cl, [rdi + rdx]
+	a.emit(0x8a, 0x2c, 0x16) // mov ch, [rsi + rdx]
+	a.emit(0x38, 0xe9)       // cmp cl, ch
+	a.jcc(0x85, "se_neq")
+	a.emit(0x84, 0xc9) // test cl, cl
+	a.jcc(0x84, "se_eq_ok")
+	a.emit(0x48, 0xff, 0xc2) // inc rdx
+	a.jmp("se_cmp_loop")
+	a.label("se_eq_ok")
+	a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0)
+	a.emit(0xc3)
+	a.label("se_neq")
+	a.emit(0x31, 0xc0) // xor eax, eax
+	a.emit(0xc3)
+}

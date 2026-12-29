@@ -312,6 +312,10 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needTakeInt = true
 		case ir.OpTakeFloat:
 			needTakeFloat = true
+		case ir.OpSleep:
+			if instr.Left.IsVar {
+				needPrintInt = true
+			}
 		case ir.OpRun, ir.OpRunDynamic:
 			needRun = true
 			needPrintString = true
@@ -1060,6 +1064,40 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpTakeFloat:
 			a.call("fn_take_float")
 			a.movsdBssFromXmm0(instr.Slot * 8)
+
+		case ir.OpSleep:
+			normalLbl, doneLbl := emitDryPrefix(a, dryFlagOff, "sleep ")
+			if instr.Left.IsVar {
+				a.movRaxFromBss(instr.Left.Slot * 8)
+				a.call("fn_print_int")
+			} else {
+				secBytes := []byte(fmt.Sprintf("%d\n", instr.Left.Imm))
+				secOff := a.addRodata(secBytes)
+				a.emit(0x48, 0xc7, 0xc0, 0x01, 0, 0, 0) // mov rax, 1
+				a.emit(0x48, 0xc7, 0xc7, 0x01, 0, 0, 0) // mov rdi, 1
+				a.leaRodata(0x35, secOff)
+				a.emit(0x48, 0xc7, 0xc2)
+				a.emitU32(uint32(len(secBytes)))
+				a.emit(0x0f, 0x05)
+			}
+			a.jmp(doneLbl)
+			a.label(normalLbl)
+			if instr.Left.IsVar {
+				a.movRaxFromBss(instr.Left.Slot * 8)
+			} else {
+				a.movImm64(0, instr.Left.Imm)
+			}
+			a.emit(0x48, 0x85, 0xc0) // test rax, rax
+			a.jcc(0x8e, doneLbl)     // jle doneLbl
+			a.emit(0x31, 0xc9)       // xor ecx, ecx
+			a.emit(0x51)             // push rcx (tv_nsec = 0)
+			a.emit(0x50)             // push rax (tv_sec)
+			a.emit(0x48, 0x89, 0xe7) // mov rdi, rsp
+			a.emit(0x31, 0xf6)       // xor esi, esi
+			a.emit(0x48, 0xc7, 0xc0, 0x23, 0x00, 0x00, 0x00) // mov rax, 35 (sys_nanosleep)
+			a.emit(0x0f, 0x05)
+			a.emit(0x48, 0x83, 0xc4, 0x10) // add rsp, 16
+			a.label(doneLbl)
 
 		case ir.OpExit:
 			// mov rax, 60 (sys_exit)

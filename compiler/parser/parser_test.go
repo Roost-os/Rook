@@ -1019,3 +1019,30 @@ when (!has_cmd(cmdName)) --> show: "missing"
 		t.Fatalf("unexpected h1: %#v", h1)
 	}
 }
+
+func TestParseSleep(t *testing.T) {
+	src := `
+int sec = 2
+sleep: 1
+sleep: sec
+`
+	tokens, err := lexer.Lex(src)
+	if err != nil {
+		t.Fatalf("lex failed: %v", err)
+	}
+	prog, err := Parse(tokens)
+	if err != nil {
+		t.Fatalf("parse failed: %v", err)
+	}
+	if len(prog.Statements) != 3 {
+		t.Fatalf("got %d statements, want 3", len(prog.Statements))
+	}
+	s1 := prog.Statements[1].(SleepStmt)
+	if s1.Seconds.IsVar || s1.Seconds.Imm != 1 {
+		t.Fatalf("unexpected s1: %#v", s1)
+	}
+	s2 := prog.Statements[2].(SleepStmt)
+	if !s2.Seconds.IsVar || s2.Seconds.VarName != "sec" {
+		t.Fatalf("unexpected s2: %#v", s2)
+	}
+}

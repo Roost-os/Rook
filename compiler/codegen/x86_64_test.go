@@ -1208,3 +1208,29 @@ show: "c1={c1}|c2={c2}|c3={c3}"
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+func TestContainsCheck(t *testing.T) {
+	dir := t.TempDir()
+	f := filepath.Join(dir, "conf.txt")
+	missing := filepath.Join(dir, "nope.txt")
+	if err := os.WriteFile(f, []byte("server=roost\nport=8080\n"), 0o644); err != nil {
+		t.Fatalf("write f: %v", err)
+	}
+	src := `
+string p = "` + f + `"
+string key = "port=8080"
+if (contains(` + f + `, "roost")) {
+	show: "hit1"
+}
+if (!contains(p, "missing")) {
+	show: "hit2"
+}
+when (contains(p, key)) --> show: "hit3"
+when (!contains(` + missing + `, "anything")) --> show: "hit4"
+`
+	got := compileAndRun(t, src, "")
+	want := "hit1\nhit2\nhit3\nhit4\n"
+	if got != want {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}

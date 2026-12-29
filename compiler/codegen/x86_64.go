@@ -287,7 +287,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envCountOff := envTableOff + 256*8
 	bssSize := uint64(envCountOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needBufInterp, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needBufInterp, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needReadFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -333,6 +333,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 		case ir.OpWriteFile:
 			needWriteFile = true
 			needPrintString = true
+		case ir.OpReadFile:
+			needReadFile = true
 		case ir.OpDeleteFile:
 			needPrintString = true
 		case ir.OpChmod:
@@ -627,6 +629,16 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.call("fn_chown_name")
 			}
 			a.label(doneLbl)
+
+		case ir.OpReadFile:
+			if instr.PathIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.CmdBuf*256) // lea rdi, [rip + pathBuf]
+			} else {
+				pOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x3d, pOff) // lea rdi, [rip + pOff]
+			}
+			a.leaBss(0x35, cmdBufOff+instr.VarSlot*256) // lea rsi, [rip + dstBuf]
+			a.call("fn_read_file")
 
 		case ir.OpWriteFile:
 			verb := "write "
@@ -1064,6 +1076,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needWriteFile {
 		emitWriteFileHelper(a)
+	}
+	if needReadFile {
+		emitReadFileHelper(a)
 	}
 	if needCopyFile {
 		emitCopyFileHelper(a, pathBufOff)

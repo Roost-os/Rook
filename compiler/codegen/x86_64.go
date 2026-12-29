@@ -287,7 +287,7 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	envCountOff := envTableOff + 256*8
 	bssSize := uint64(envCountOff + 8)
 
-	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
+	var needPrintInt, needPrintFloat, needPrintString, needPrintRaw, needStrEq, needTakeInt, needTakeFloat, needRun, needTakeRun, needCapture, needGetArg, needGetEnv, needSetEnv, needCreateFile, needWriteFile, needCopyFile, needMkdir, needRmdirRec, needChownName bool
 	for _, instr := range mod.Instrs {
 		switch instr.Op {
 		case ir.OpPrintInt:
@@ -297,6 +297,8 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 			needPrintInt = true
 		case ir.OpPrintString:
 			needPrintString = true
+		case ir.OpJumpIfStr:
+			needStrEq = true
 		case ir.OpTakeInt:
 			needTakeInt = true
 		case ir.OpTakeFloat:
@@ -928,6 +930,27 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 				a.jcc(0x84, instr.Label) // je
 			}
 
+		case ir.OpJumpIfStr:
+			if instr.ContentIsVar {
+				a.leaBss(0x3d, cmdBufOff+instr.ContentBuf*256) // lea rdi, [rip + leftBuf]
+			} else {
+				lOff := a.addRodata(append([]byte(instr.Text), 0))
+				a.leaRodata(0x3d, lOff) // lea rdi, [rip + lOff]
+			}
+			if instr.PathIsVar {
+				a.leaBss(0x35, cmdBufOff+instr.CmdBuf*256) // lea rsi, [rip + rightBuf]
+			} else {
+				rOff := a.addRodata(append([]byte(instr.Path), 0))
+				a.leaRodata(0x35, rOff) // lea rsi, [rip + rOff]
+			}
+			a.call("fn_str_eq")
+			a.emit(0x48, 0x85, 0xc0) // test rax, rax
+			if instr.Negated {
+				a.jcc(0x84, instr.Label) // jz (not equal)
+			} else {
+				a.jcc(0x85, instr.Label) // jnz (equal)
+			}
+
 		case ir.OpPrintInt:
 			a.movRaxFromBss(instr.Slot * 8)
 			a.call("fn_print_int")
@@ -975,6 +998,9 @@ func CompileX86_64(mod *ir.Module) ([]byte, uint64, error) {
 	}
 	if needPrintRaw {
 		emitPrintRawHelper(a)
+	}
+	if needStrEq {
+		emitStrEqHelper(a)
 	}
 	if needTakeInt || needTakeFloat || needTakeRun {
 		emitReadLineHelper(a, inBufOff)

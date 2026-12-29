@@ -57,6 +57,31 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 		t := p.peek()
 		return CondExpr{}, fmt.Errorf("line %d:%d: unexpected '!' before %q", t.Line, t.Col, t.Literal)
 	}
+	if p.peek().Type == lexer.TokenString || p.peek().Type == lexer.TokenSingleString {
+		leftTok := p.next()
+		opTok := p.peek()
+		if opTok.Type != lexer.TokenEqEq && opTok.Type != lexer.TokenNotEq {
+			return CondExpr{}, fmt.Errorf("line %d:%d: string comparison only supports == or !=, got %q", opTok.Line, opTok.Col, opTok.Literal)
+		}
+		p.next()
+		rightTok := p.next()
+		var rightIsVar bool
+		switch rightTok.Type {
+		case lexer.TokenString, lexer.TokenSingleString:
+		case lexer.TokenIdent:
+			rightIsVar = true
+		default:
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected string or variable after %q, got %q", rightTok.Line, rightTok.Col, opTok.Literal, rightTok.Literal)
+		}
+		if hasParen {
+			rp := p.peek()
+			if rp.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", rp.Line, rp.Col, rp.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{Kind: "str_cmp", Op: opTok.Literal, StrLeft: leftTok.Literal, StrRight: rightTok.Literal, StrRightIsVar: rightIsVar}, nil
+	}
 	left, err := p.parseIntOperand()
 	if err != nil {
 		return CondExpr{}, err
@@ -67,6 +92,20 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 		p.next()
 	default:
 		return CondExpr{}, fmt.Errorf("line %d:%d: expected comparison operator (<, <=, >, >=, ==, !=), got %q", opTok.Line, opTok.Col, opTok.Literal)
+	}
+	if (opTok.Type == lexer.TokenEqEq || opTok.Type == lexer.TokenNotEq) && (p.peek().Type == lexer.TokenString || p.peek().Type == lexer.TokenSingleString) {
+		if !left.IsVar {
+			return CondExpr{}, fmt.Errorf("line %d:%d: cannot compare integer with string literal", opTok.Line, opTok.Col)
+		}
+		rightTok := p.next()
+		if hasParen {
+			rp := p.peek()
+			if rp.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", rp.Line, rp.Col, rp.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{Kind: "str_cmp", Op: opTok.Literal, StrLeft: left.VarName, StrLeftIsVar: true, StrRight: rightTok.Literal}, nil
 	}
 	right, err := p.parseIntOperand()
 	if err != nil {

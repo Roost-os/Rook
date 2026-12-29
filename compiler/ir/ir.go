@@ -46,6 +46,7 @@ const (
 	OpJumpIfFloat
 	OpJumpIfExists
 	OpJumpIfRoot
+	OpJumpIfStr
 	OpExit
 	OpExitVar
 )
@@ -1115,6 +1116,8 @@ func Format(mod *Module) string {
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_EXISTS neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpJumpIfRoot:
 			fmt.Fprintf(&sb, "%04d: JUMP_IF_ROOT neg=%v -> %s\n", i, instr.Negated, instr.Label)
+		case OpJumpIfStr:
+			fmt.Fprintf(&sb, "%04d: JUMP_IF_STR neg=%v -> %s\n", i, instr.Negated, instr.Label)
 		case OpExit:
 			fmt.Fprintf(&sb, "%04d: EXIT %d\n", i, instr.Code)
 		case OpExitVar:

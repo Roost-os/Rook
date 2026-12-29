@@ -55,6 +55,7 @@ const (
 	OpBufAppendStr
 	OpBufAppendInt
 	OpBufAppendFloat
+	OpSleep
 	OpExit
 	OpExitVar
 )
@@ -971,6 +972,16 @@ func (l *lowerer) lowerStmts(stmts []parser.Stmt) error {
 			} else {
 				l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpExit, Code: int(op.Imm)})
 			}
+
+		case parser.SleepStmt:
+			op, err := l.resolveIntOp(s.Seconds, s.Line, s.Col)
+			if err != nil {
+				return err
+			}
+			if op.IsFloat {
+				return fmt.Errorf("line %d:%d: sleep seconds must be integer", s.Line, s.Col)
+			}
+			l.mod.Instrs = append(l.mod.Instrs, Instr{Op: OpSleep, Left: op})
 
 		case parser.BreakStmt:
 			if len(l.loopStack) == 0 {

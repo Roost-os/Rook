@@ -45,12 +45,16 @@ type IntExpr struct {
 
 // CondExpr represents `<left> (<|<=|>|>=|==|!=) <right>`, `exists(a)`, or `is_root()`.
 type CondExpr struct {
-	Kind    string // "", "exists", "is_root"
-	Target  string
-	Negated bool
-	Left    IntOperand
-	Op      string
-	Right   IntOperand
+	Kind          string // "", "exists", "is_root", "str_cmp"
+	Target        string
+	Negated       bool
+	Left          IntOperand
+	Op            string
+	Right         IntOperand
+	StrLeft       string
+	StrLeftIsVar  bool
+	StrRight      string
+	StrRightIsVar bool
 }
 
 // ShowStmt represents `show: "text"` or `show: varName`.

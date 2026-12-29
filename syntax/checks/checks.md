@@ -66,3 +66,24 @@ if (!is_root()) {
     show: "running as root"
 }
 ```
+
+## `contains(target, text)` and `!contains(target, text)`
+
+Checks whether a file contains a given substring (reads up to 4096 bytes).
+
+- `target` can be a file path, `string` variable, or `set` binding.
+- `text` can be a string literal (`"..."` / `'...'`) or a `string` variable.
+- Returns false if the file does not exist.
+- Supported in `if`, `else if`, `while`, `do ... while`, and `when (...)`.
+
+Example:
+
+```rook
+if (contains(/etc/os-release, "Linux")) {
+    show: "linux detected"
+}
+
+string cfg = "/tmp/app.conf"
+string want = "enabled=true"
+when (!contains(cfg, want)) --> show: "not enabled"
+```

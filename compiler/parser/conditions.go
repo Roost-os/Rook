@@ -34,6 +34,36 @@ func (p *parser) parseCondExpr() (CondExpr, error) {
 		}
 		return CondExpr{Kind: "is_root", Negated: negated}, nil
 	}
+	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "has_cmd" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
+		p.next() // consume 'has_cmd'
+		p.next() // consume '('
+		argTok := p.next()
+		var isVar bool
+		switch argTok.Type {
+		case lexer.TokenString, lexer.TokenSingleString:
+		case lexer.TokenIdent:
+			isVar = true
+		default:
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected command string or variable inside has_cmd(...), got %q", argTok.Line, argTok.Col, argTok.Literal)
+		}
+		rp := p.next()
+		if rp.Type != lexer.TokenRParen {
+			return CondExpr{}, fmt.Errorf("line %d:%d: expected ')' in has_cmd(...), got %q", rp.Line, rp.Col, rp.Literal)
+		}
+		if hasParen {
+			outer := p.peek()
+			if outer.Type != lexer.TokenRParen {
+				return CondExpr{}, fmt.Errorf("line %d:%d: expected ')', got %q", outer.Line, outer.Col, outer.Literal)
+			}
+			p.next()
+		}
+		return CondExpr{
+			Kind:         "has_cmd",
+			Negated:      negated,
+			StrLeft:      argTok.Literal,
+			StrLeftIsVar: isVar,
+		}, nil
+	}
 	if p.peek().Type == lexer.TokenIdent && p.peek().Literal == "exists" && p.pos+1 < len(p.tokens) && p.tokens[p.pos+1].Type == lexer.TokenLParen {
 		p.next() // consume 'exists'
 		p.next() // consume '('
